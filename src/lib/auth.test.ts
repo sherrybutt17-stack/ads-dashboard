@@ -61,6 +61,9 @@ const PUBLIC_ROUTES: Record<string, string> = {
   "cron/pacing/route.ts": "guarded by the CRON_SECRET bearer token",
   "cron/reports/route.ts": "guarded by the CRON_SECRET bearer token",
   "cron/billing/route.ts": "guarded by the CRON_SECRET bearer token",
+  "cron/verispend/route.ts": "guarded by the CRON_SECRET bearer token",
+  "webhooks/stripe/route.ts":
+    "Stripe cannot present a session; every request is checked against the Stripe-Signature HMAC (v1 only, 5-minute tolerance) with VERISPEND_STRIPE_WEBHOOK_SECRET before anything is read, each event is claimed by id so a repeat does nothing, and the handler trusts only ids — all state is re-read from Stripe",
   "auth/route.ts": "this is the endpoint that issues a session",
   "auth/forgot/route.ts":
     "requesting a reset link cannot require the session you have lost; rate-limited, and the response is identical whether or not the address has an account so it cannot be used as a membership oracle",

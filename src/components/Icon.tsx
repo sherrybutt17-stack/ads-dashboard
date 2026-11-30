@@ -47,7 +47,9 @@ export type IconName =
   | "board"
   | "grip"
   | "pencil"
-  | "lock";
+  | "lock"
+  /* Billing: the agency's plan, card and invoices. */
+  | "card";
 
 export function Icon({
   name,
@@ -272,6 +274,12 @@ const PATHS: Record<IconName, React.ReactNode> = {
     <>
       <rect x="4.5" y="11" width="15" height="10" rx="2" />
       <path d="M8 11V7.5a4 4 0 0 1 8 0V11" />
+    </>
+  ),
+  card: (
+    <>
+      <rect x="2.5" y="5" width="19" height="14" rx="2.5" />
+      <path d="M2.5 10h19M6.5 15h4" />
     </>
   ),
 };

@@ -179,6 +179,24 @@ jobs:
             "$BASE_URL/api/cron/billing"
           python3 -c "$SUMMARY" /tmp/billing.json Billing
 
+      - name: Verispend client counts
+        if: ${{ !cancelled() && steps.secret.outcome == 'success' }}
+        run: |
+          # The self-serve plans' version of the step above: sets each
+          # signed-up agency's Stripe quantity to its non-archived client
+          # accounts, with its own Stripe key and never Reflexion's
+          # subscription. No proration, so it never charges anything itself.
+          # Until VERISPEND_STRIPE_SECRET_KEY is set on the deployment it
+          # answers "verispend not configured". While that key is a test key a
+          # failure is logged and still answers 200; with a live key it fails
+          # this step. Vercel also runs it daily at 22:00 UTC, before the bill
+          # at 00:00 UTC on the 1st.
+          curl -fsS --max-time 60 \
+            -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}" \
+            -o /tmp/verispend.json \
+            "$BASE_URL/api/cron/verispend"
+          python3 -c "$SUMMARY" /tmp/verispend.json Verispend
+
       - name: Flag deferred clients
         if: ${{ !cancelled() && steps.secret.outcome == 'success' }}
         run: |

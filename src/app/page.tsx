@@ -20,11 +20,25 @@ import { loadBook, loadChurn } from "@/lib/metrics/book";
 import { loadBookPacing } from "@/lib/book-pacing-load";
 import { AgencyShell } from "@/components/AgencyShell";
 import { getAgencySettings } from "@/lib/branding-store";
+import { billingGateForSession } from "@/lib/verispend/access";
 
 export const dynamic = "force-dynamic";
 
 export default async function ClientsPage() {
   const session = await getSessionUser();
+  /*
+   * 🔴 Self-serve (Verispend) billing. A new agency that has not chosen a plan
+   * starts on the plan page; one whose dashboards are paused, or whose plan
+   * has ended, starts on Billing. Every agency that existed before those plans
+   * has no billing row and reads "exempt", as does every platform login, so
+   * for them this page is exactly what it was. The gate never throws; the
+   * catch is belt and braces, and also reads as "exempt".
+   */
+  if (session?.role === "agency") {
+    const gate = await billingGateForSession(session).catch(() => null);
+    if (gate?.kind === "needs_plan") redirect("/billing/plan");
+    if (gate?.kind === "blocked") redirect("/billing");
+  }
   /*
    * A platform role without `clients.view` has no client list to open, and
    * must not land on the staff "Clients" page with its Add client pitch: it

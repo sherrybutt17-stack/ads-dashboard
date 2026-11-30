@@ -5,6 +5,7 @@ import { isAgencyOperator, isSuperadmin } from "@/lib/auth";
 import { roleLabel } from "@/lib/roles";
 import { ROLE_INFO, effectivePlatformRole, platformCan } from "@/lib/platform-roles";
 import { mayRunOwnAgency } from "@/lib/user-access";
+import { billingGateForSession, type BillingGate } from "@/lib/verispend/access";
 
 /**
  * The frame plus the sidebar, for the agency-side pages.
@@ -28,10 +29,16 @@ import { mayRunOwnAgency } from "@/lib/user-access";
  * platform team that is Growth Guild's, which holds every team member's
  * login, so they follow `home.manage` (`mayRunOwnAgency`), not `team.manage`
  * and not merely being an operator.
+ *
+ * 🔴 Billing appears ONLY for an agency login whose agency is on the
+ * self-serve (Verispend) plans — `billingGateForSession` answers "exempt" for
+ * every other session, and for every agency that existed before those plans
+ * shipped, so their sidebar is exactly what it was. Async for that one lookup;
+ * it never throws, and a fault is read as "exempt" here too.
  */
 
 
-export function AgencyShell({
+export async function AgencyShell({
   session,
   brandName,
   action,
@@ -49,6 +56,8 @@ export function AgencyShell({
   const name = brandName?.trim() || "Dashboard";
   const platformRole = effectivePlatformRole(session);
   const platform = isSuperadmin(session);
+  // Agency logins only: the platform team's branch below never gets the item.
+  const billingItem = !platform && staff && session?.role === "agency" ? await billingNavItem(session) : null;
 
   const clientsItem: NavItem = {
     href: "/",
@@ -94,6 +103,7 @@ export function AgencyShell({
               { href: "/users", label: "Users", icon: "users" },
               { href: "/audit", label: "Audit log", icon: "shield" },
               { href: "/support", label: "Support", icon: "help" },
+              ...(billingItem ? [billingItem] : []),
               { href: "/settings", label: "Settings", icon: "settings" },
             ] as NavItem[])
           : []),
@@ -119,4 +129,25 @@ export function AgencyShell({
       {children}
     </AppShell>
   );
+}
+
+/** Statuses that put the red dot on Billing: a payment problem, or dashboards switched off. */
+const BILLING_WARN: ReadonlySet<string> = new Set(["past_due", "unpaid", "paused"]);
+
+/**
+ * The Billing item, or null — and null for every agency that is not on the
+ * self-serve plans. `billingGateForSession` is cached per request, so the page
+ * that rendered this shell and the shell share one lookup.
+ */
+async function billingNavItem(session: SessionPayload): Promise<NavItem | null> {
+  let gate: BillingGate;
+  try {
+    gate = await billingGateForSession(session);
+  } catch {
+    // Contractually never thrown; a billing fault must not cost anyone their sidebar.
+    return null;
+  }
+  if (gate.kind === "exempt") return null;
+  const warn = gate.kind === "blocked" || (gate.kind === "ok" && BILLING_WARN.has(gate.status));
+  return { href: "/billing", label: "Billing", icon: "card", warn };
 }

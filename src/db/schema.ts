@@ -3211,3 +3211,77 @@ export const loginChallenges = pgTable(
   },
   (t) => [index("login_challenges_user_idx").on(t.userId, t.createdAt.desc())],
 );
+
+/* ------------------------------------------------------------------ *
+ * Verispend billing (0038)
+ * ------------------------------------------------------------------ */
+
+/**
+ * One row per agency on the self-serve Verispend plans. Written ONLY by sign-up
+ * (and `lib/verispend/store.ts`). No row = not on Verispend billing: the agencies
+ * that existed before this shipped have none, and every Verispend surface is
+ * keyed on it. Stripe is the record for money; this row is the record for
+ * access, kept in step by the webhook and the daily sync.
+ */
+export const agencyBilling = pgTable(
+  "agency_billing",
+  {
+    agencyId: uuid("agency_id")
+      .primaryKey()
+      .references(() => agencies.id, { onDelete: "cascade" }),
+    ownerUserId: uuid("owner_user_id").references(() => users.id, { onDelete: "set null" }),
+    /** 'needs_plan', or Stripe's subscription status verbatim. */
+    status: text("status").notNull().default("needs_plan"),
+    /** starter | growth | scale — validated in code. */
+    plan: text("plan"),
+    /** Which Stripe mode the ids below belong to. Null until a customer exists. */
+    livemode: boolean("livemode"),
+    stripeCustomerId: text("stripe_customer_id"),
+    stripeSubscriptionId: text("stripe_subscription_id"),
+    stripePriceId: text("stripe_price_id"),
+    /** Cents per client account, as on the subscription — shown when Stripe is unreachable. */
+    unitAmount: integer("unit_amount"),
+    quantity: integer("quantity"),
+    planStartedAt: timestamp("plan_started_at", { withTimezone: true }),
+    trialStartedAt: timestamp("trial_started_at", { withTimezone: true }),
+    trialEnd: timestamp("trial_end", { withTimezone: true }),
+    currentPeriodEnd: timestamp("current_period_end", { withTimezone: true }),
+    /** Flexible billing mode reports a scheduled cancel here, not in cancel_at_period_end. */
+    cancelAt: timestamp("cancel_at", { withTimezone: true }),
+    cardBrand: text("card_brand"),
+    cardLast4: text("card_last4"),
+    cardExpMonth: integer("card_exp_month"),
+    cardExpYear: integer("card_exp_year"),
+    /** 'pending' while one caller makes the waived setup-fee item, then its id. */
+    setupFeeItemId: text("setup_fee_item_id"),
+    lastCheckoutSessionId: text("last_checkout_session_id"),
+    stripeSyncedAt: timestamp("stripe_synced_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("agency_billing_customer_key").on(t.stripeCustomerId),
+    uniqueIndex("agency_billing_subscription_key").on(t.stripeSubscriptionId),
+    check("agency_billing_card_last4_check", sql`${t.cardLast4} IS NULL OR ${t.cardLast4} ~ '^[0-9]{4}$'`),
+  ],
+);
+
+export type AgencyBillingRow = typeof agencyBilling.$inferSelect;
+
+/** Stripe webhook events already handled: a repeat delivery is claimed by nobody. */
+export const stripeEvents = pgTable(
+  "stripe_events",
+  {
+    eventId: text("event_id").primaryKey(),
+    type: text("type").notNull(),
+    livemode: boolean("livemode").notNull(),
+    agencyId: uuid("agency_id"),
+    status: text("status").notNull().default("processing"),
+    attempts: integer("attempts").notNull().default(1),
+    receivedAt: timestamp("received_at", { withTimezone: true }).notNull().defaultNow(),
+    processedAt: timestamp("processed_at", { withTimezone: true }),
+  },
+  (t) => [index("stripe_events_received_idx").on(t.receivedAt)],
+);
+
+export type StripeEventRow = typeof stripeEvents.$inferSelect;

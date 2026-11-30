@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextRequest, NextResponse, after } from "next/server";
 import { z } from "zod";
 import {
   createClient,
@@ -12,6 +12,8 @@ import { getSessionUser, isAgencyOperator } from "@/lib/auth";
 import { ownAgencyDenied } from "@/lib/user-access";
 import { assertLocationIdAvailable } from "@/lib/ghl/oauth";
 import * as audit from "@/lib/audit";
+import { clientCreationRefusal } from "@/lib/verispend/access";
+import { onClientCountChanged } from "@/lib/verispend/sync";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -77,6 +79,14 @@ export async function POST(req: NextRequest) {
    */
   const refused = ownAgencyDenied(session, "add clients to Growth Guild's own account");
   if (refused) return refused;
+  /*
+   * Verispend billing: an agency on the self-serve plans adds clients only with
+   * a plan (and, on the free trial, up to its cap). Every agency without an
+   * `agency_billing` row — all that existed before it — gets null here, after
+   * one primary-key read.
+   */
+  const billing = await clientCreationRefusal(session!.agencyId);
+  if (billing) return NextResponse.json({ error: billing.error }, { status: billing.status });
   const body = await req.json().catch(() => null);
   const parsed = CreateSchema.safeParse(body);
   if (!parsed.success) {
@@ -104,6 +114,8 @@ export async function POST(req: NextRequest) {
       ...parsed.data,
       agencyId: session!.agencyId,
     });
+    // Verispend billing: Stripe's quantity follows the client count. A no-op without a subscription.
+    after(() => onClientCountChanged(client.agencyId));
     void audit.record({
       action: "client.create",
       targetType: "client",

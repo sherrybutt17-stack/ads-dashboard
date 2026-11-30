@@ -83,6 +83,18 @@ export function stripeKeyMode(
 }
 
 /**
+ * Which key, and which API root, a call uses. The Verispend billing passes its
+ * own (`VERISPEND_STRIPE_SECRET_KEY`); `stripeRequest` below passes
+ * `STRIPE_SECRET_KEY`, exactly as before.
+ */
+export interface StripeCallConfig {
+  /** Secret or restricted key. Never logged. */
+  key: string;
+  /** API root including /v1. Default https://api.stripe.com/v1. Only a local fake overrides it. */
+  baseUrl?: string;
+}
+
+/**
  * One API call. GET and DELETE carry their parameters in the query string, POST
  * in a form body.
  *
@@ -99,10 +111,24 @@ export async function stripeRequest<T>(
 ): Promise<T> {
   const key = process.env.STRIPE_SECRET_KEY;
   if (!key) throw new Error("STRIPE_SECRET_KEY is not set");
+  return stripeRequestWith<T>({ key }, method, path, params, opts);
+}
+
+/** `stripeRequest` with an explicit key and API root. Never reads the environment. */
+export async function stripeRequestWith<T>(
+  cfg: StripeCallConfig,
+  method: "GET" | "POST" | "DELETE",
+  path: string,
+  params: StripeParams = {},
+  opts: { idempotencyKey?: string } = {},
+): Promise<T> {
+  const key = cfg.key;
+  if (!key) throw new Error("Stripe key is not set");
+  const base = cfg.baseUrl ?? BASE;
 
   const encoded = formEncode(params);
   const isPost = method === "POST";
-  const url = !isPost && encoded ? `${BASE}${path}?${encoded}` : `${BASE}${path}`;
+  const url = !isPost && encoded ? `${base}${path}?${encoded}` : `${base}${path}`;
 
   const headers: Record<string, string> = {
     Authorization: `Bearer ${key}`,
@@ -133,14 +159,26 @@ export async function stripeList<T extends { id: string }>(
   path: string,
   params: StripeParams = {},
 ): Promise<T[]> {
+  return listAll<T>((p) => stripeRequest<{ data: T[]; has_more: boolean }>("GET", path, p), params);
+}
+
+/** `stripeList` with an explicit key and API root. Never reads the environment. */
+export async function stripeListWith<T extends { id: string }>(
+  cfg: StripeCallConfig,
+  path: string,
+  params: StripeParams = {},
+): Promise<T[]> {
+  return listAll<T>((p) => stripeRequestWith<{ data: T[]; has_more: boolean }>(cfg, "GET", path, p), params);
+}
+
+async function listAll<T extends { id: string }>(
+  get: (params: StripeParams) => Promise<{ data: T[]; has_more: boolean }>,
+  params: StripeParams,
+): Promise<T[]> {
   const all: T[] = [];
   let startingAfter: string | undefined;
   for (let page = 0; page < 50; page++) {
-    const res = await stripeRequest<{ data: T[]; has_more: boolean }>("GET", path, {
-      limit: 100,
-      ...params,
-      starting_after: startingAfter,
-    });
+    const res = await get({ limit: 100, ...params, starting_after: startingAfter });
     all.push(...res.data);
     if (!res.has_more || res.data.length === 0) break;
     startingAfter = res.data[res.data.length - 1].id;

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse, after } from "next/server";
 import { z } from "zod";
 import { db } from "@/db";
-import { agencies, users } from "@/db/schema";
+import { agencies, agencyBilling, users } from "@/db/schema";
 import { hashPassword } from "@/lib/crypto";
 import { uniqueAgencySlug } from "@/lib/agencies";
 import { getUserByEmail } from "@/lib/users";
@@ -47,7 +47,7 @@ export async function POST(req: NextRequest) {
   const ctx = audit.requestContext(req);
 
   /*
-   * Tight, and per-IP. This endpoint writes two rows and sends mail on every
+   * Tight, and per-IP. This endpoint writes three rows and sends mail on every
    * success, so an unthrottled version is both a way to fill the database and a
    * way to use our sending domain to flood an arbitrary inbox.
    */
@@ -139,6 +139,17 @@ export async function POST(req: NextRequest) {
           emailVerifiedAt: canSend ? null : new Date(),
         })
         .returning();
+      /*
+       * 🔴 The row that puts this agency on the self-serve plans (Verispend
+       * billing): 'needs_plan' until a trial or a plan starts, and the gates
+       * in `lib/verispend/access.ts` send it to choose one. Written here and
+       * nowhere else, so the agencies that existed before (Reflexion, Growth
+       * Guild) have none and are never gated. Inside the transaction so an
+       * agency can't exist without it and skip the plan step. Written even
+       * while billing is switched off, so those agencies are gated once it is
+       * on. Needs drizzle/0038 applied first, or every sign-up fails.
+       */
+      await tx.insert(agencyBilling).values({ agencyId: agency.id, ownerUserId: user.id });
       return { agency, user };
     });
   } catch (err) {

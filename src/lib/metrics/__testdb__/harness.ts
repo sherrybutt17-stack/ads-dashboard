@@ -901,6 +901,49 @@ CREATE TABLE support_messages (
   body text NOT NULL,
   created_at timestamptz NOT NULL DEFAULT now()
 );
+
+CREATE TABLE agency_billing (
+  agency_id uuid PRIMARY KEY,
+  owner_user_id uuid,
+  status text NOT NULL DEFAULT 'needs_plan',
+  plan text,
+  livemode boolean,
+  stripe_customer_id text,
+  stripe_subscription_id text,
+  stripe_price_id text,
+  unit_amount integer,
+  quantity integer,
+  plan_started_at timestamptz,
+  trial_started_at timestamptz,
+  trial_end timestamptz,
+  current_period_end timestamptz,
+  cancel_at timestamptz,
+  card_brand text,
+  card_last4 text,
+  card_exp_month integer,
+  card_exp_year integer,
+  setup_fee_item_id text,
+  last_checkout_session_id text,
+  stripe_synced_at timestamptz,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT agency_billing_card_last4_check
+    CHECK (card_last4 IS NULL OR card_last4 ~ '^[0-9]{4}$')
+);
+CREATE UNIQUE INDEX agency_billing_customer_key ON agency_billing (stripe_customer_id);
+CREATE UNIQUE INDEX agency_billing_subscription_key ON agency_billing (stripe_subscription_id);
+
+CREATE TABLE stripe_events (
+  event_id text PRIMARY KEY,
+  type text NOT NULL,
+  livemode boolean NOT NULL,
+  agency_id uuid,
+  status text NOT NULL DEFAULT 'processing',
+  attempts integer NOT NULL DEFAULT 1,
+  received_at timestamptz NOT NULL DEFAULT now(),
+  processed_at timestamptz
+);
+CREATE INDEX stripe_events_received_idx ON stripe_events (received_at);
 `;
 
 /**

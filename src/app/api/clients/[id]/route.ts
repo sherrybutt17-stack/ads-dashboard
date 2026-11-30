@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextRequest, NextResponse, after } from "next/server";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
@@ -18,6 +18,8 @@ import {
   shareRoleOf,
 } from "@/lib/ghl/share-actions";
 import * as audit from "@/lib/audit";
+import { clientCreationRefusal } from "@/lib/verispend/access";
+import { onClientCountChanged } from "@/lib/verispend/sync";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -103,6 +105,16 @@ export async function PATCH(
     if (err instanceof ShareError) return NextResponse.json({ error: err.message }, { status: err.status });
     throw err;
   }
+  /*
+   * Verispend billing: bringing an archived client back adds a billed account,
+   * so it meets the same gate as adding one (a plan, and the trial's cap).
+   * Null for every agency without an `agency_billing` row.
+   */
+  const unarchiving = d.status !== undefined && d.status !== "archived" && client.status === "archived";
+  if (unarchiving) {
+    const billing = await clientCreationRefusal(client.agencyId);
+    if (billing) return NextResponse.json({ error: billing.error }, { status: billing.status });
+  }
   const updates: Record<string, unknown> = { updatedAt: new Date() };
   if (d.name !== undefined) updates.name = d.name;
   if (d.timezone !== undefined) updates.timezone = d.timezone;
@@ -144,6 +156,11 @@ export async function PATCH(
     (await shareRoleOf(client.id))?.role === "member"
   ) {
     await onMemberStatusChange(client.id, updated.status === "archived" ? "archived" : "active").catch(() => {});
+  }
+
+  // Verispend billing: archiving or un-archiving changes the billed count (paused still counts).
+  if ((client.status === "archived") !== (updated.status === "archived")) {
+    after(() => onClientCountChanged(client.agencyId));
   }
 
   // Record which fields changed. A token rotation is called out explicitly as
@@ -188,6 +205,8 @@ export async function DELETE(
     if (err instanceof ShareError) return NextResponse.json({ error: err.message }, { status: err.status });
     throw err;
   }
+  // Verispend billing: an archived client stops being billed from the next 1st.
+  after(() => onClientCountChanged(client.agencyId));
 
   void audit.record({
     action: "client.remove",

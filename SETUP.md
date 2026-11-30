@@ -141,11 +141,19 @@ sequence:
   file's header, in order.** The previous code treats every team login as a
   full Superadmin, so restricted members have to be disabled before it goes
   back.
+- **`0038_verispend_billing.sql`** — the `agency_billing` and `stripe_events`
+  tables behind self-serve plans (§5f). 🔴 **Apply this BEFORE deploying the
+  code that reads it**: sign-up writes `agency_billing` inside its
+  transaction, so without the table every sign-up fails with a 500. Purely
+  additive, and no existing agency gets a row, so the agencies that were
+  there before never see a plan step, a Billing page or a client limit. Apply
+  0036 and 0037 first. To undo: deploy the previous code, then
+  `DROP TABLE IF EXISTS stripe_events, agency_billing;`.
 
-0036 and 0037 are safe to re-run, and each is tested against a real Postgres
-(`src/db/support-tickets-migration.test.ts`,
+0036, 0037 and 0038 are safe to re-run, and each is tested against a real
+Postgres (`src/db/support-tickets-migration.test.ts`,
 `src/db/platform-roles-migration.test.ts` — the second also runs over an
-earlier draft of 0037).
+earlier draft of 0037 — and `src/db/verispend-billing-migration.test.ts`).
 
 The ordered three are guarded and safe to re-run, deliberately with no wrapping
 transaction: a half-applied migration you can simply run again is worth more
@@ -995,6 +1003,54 @@ past the working-hours gate (the cooldown still applies) with:
 curl -H "Authorization: Bearer $CRON_SECRET" \
   "https://<your-app>.vercel.app/api/cron/pacing?force=1"
 ```
+
+---
+
+## 5f · Self-serve plans (Stripe) — optional
+
+An agency that signs up at `/signup` chooses a plan (Starter, Growth or Scale,
+priced per client account), then starts a 14-day free trial or buys on
+Stripe's own checkout page. Stripe holds the card, the subscription and the
+invoices; the app keeps the plan's status in `agency_billing` (migration 0038,
+§1b) and the agency sees it on its **Billing** page.
+
+**Only agencies that sign up from now on.** Sign-up gives each new agency a
+row. Agencies that existed before have none, so they never see a plan step, a
+Billing page or a client limit.
+
+```
+VERISPEND_STRIPE_SECRET_KEY=sk_test_...     # Vercel (Production), and the local .env for the setup script
+VERISPEND_STRIPE_WEBHOOK_SECRET=whsec_...   # Vercel (Production) only
+```
+
+| Variable | Where | What it is |
+|---|---|---|
+| `VERISPEND_STRIPE_SECRET_KEY` | Vercel (Production), and one line in the local `.env` | The key self-serve billing uses: a sandbox `sk_test_…` for now. **It is the on/off switch.** Unset, there is no plan step, no Billing page and no client limit, and the daily job skips. Sign-up still records each new agency, so it is asked to choose a plan as soon as the key is set. |
+| `VERISPEND_STRIPE_WEBHOOK_SECRET` | Vercel (Production) only | The `whsec_…` signing secret of the webhook endpoint `https://<your-app>/api/webhooks/stripe`. The setup script prints it once. Without it every delivery is refused, and Stripe retries. |
+| `VERISPEND_STRIPE_SETUP_KEY` | the local `.env` only, **never Vercel** | Optional. A broader key for the setup script alone, for live mode later. Falls back to `VERISPEND_STRIPE_SECRET_KEY`. |
+| `VERISPEND_STRIPE_API_BASE` | a local shell only, **never Vercel** | Development only: the local fake Stripe, e.g. `http://127.0.0.1:12111/v1`. Ignored unless the key is a test key and the address is `localhost` or `127.0.0.1`. |
+
+> 🔴 **Never `STRIPE_SECRET_KEY` here.** That one bills the existing agencies
+> per client (`scripts/billing-setup.ts`) with a live key. Self-serve billing
+> never reads it and never touches that subscription, and
+> `src/lib/verispend/isolation.test.ts` fails if any of its code does.
+
+Setting it up, in test mode:
+
+1. Add `VERISPEND_STRIPE_SECRET_KEY` to the local `.env`.
+2. `npx tsx --tsconfig tsconfig.json scripts/verispend-stripe-setup.ts` is a
+   dry run: it lists what it would create and changes nothing.
+3. The same with `--yes` creates the plans, the waived setup fee, the
+   Customer Portal settings and the webhook endpoint, and prints the
+   endpoint's `whsec_…` secret once.
+4. The same with `--simulate` (test keys only) checks in a sandbox that Stripe
+   accepts the billing rules, then deletes everything it made.
+5. Put both variables in Vercel, apply 0038 (§1b), then deploy.
+
+Nothing is charged at checkout. Each bill is on the 1st of the month, for the
+client accounts the agency has then: every client that is not archived.
+`/api/cron/verispend` runs daily and keeps Stripe's count equal to that
+number, with no proration.
 
 ---
 
