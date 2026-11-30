@@ -31,6 +31,10 @@ In <https://console.cloud.google.com> → **Google Auth Platform**:
       (*Testing* revokes refresh tokens after 7 days — every client connection
       dies within a week, long after anyone is watching.)
 - [ ] **App name** matches the name on the `/about` page: Growth Guild
+      (The product inside the app is called **Verispend** since 30 Nov 2026,
+      `src/lib/brand.ts`. Only `/about`, `/legal/privacy`, `/legal/terms` and
+      this consent-screen name still say Growth Guild, because this review
+      checks them against each other. Rename all four together, after approval.)
 - [ ] **User support email** and **developer contact** both reachable
 - [ ] **App logo** (optional) — add it before verifying branding; changing it
       later triggers re-verification

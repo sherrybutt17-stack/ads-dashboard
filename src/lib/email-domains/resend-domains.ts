@@ -1,5 +1,6 @@
 import { agencyEmailKey } from "@/lib/reports/email";
 import type { DnsRecord } from "./identity";
+import { PRODUCT_NAME } from "@/lib/brand";
 
 /**
  * Resend's Domains API, for the team that holds agencies' sending domains.
@@ -83,16 +84,16 @@ function friendlyMessage(status: number, body: { message?: unknown; name?: unkno
     return "This domain is already set up in another email account, so it can't be added here. Use a subdomain instead, such as mail.yourdomain.com.";
   }
   if (code === "restricted_api_key") {
-    return "Our email service refused the request (the RESEND_AGENCY_API_KEY key can only send — it needs Full access). Please contact Growth Guild.";
+    return `Our email service refused the request (the RESEND_AGENCY_API_KEY key can only send — it needs Full access). Please contact ${PRODUCT_NAME} support.`;
   }
   if (code === "missing_api_key" || status === 401 || /api key/i.test(raw)) {
-    return "Our email service refused the request (the RESEND_AGENCY_API_KEY key isn't valid). Please contact Growth Guild.";
+    return `Our email service refused the request (the RESEND_AGENCY_API_KEY key isn't valid). Please contact ${PRODUCT_NAME} support.`;
   }
   if (status === 429) {
     return "Too many requests to the email service just now. Try again in a minute.";
   }
   if (status === 403 && /limit|plan|upgrade/i.test(raw)) {
-    return "We've reached the number of domains our email plan allows. Please contact Growth Guild.";
+    return `We've reached the number of domains our email plan allows. Please contact ${PRODUCT_NAME} support.`;
   }
   if (status >= 500) {
     return "The email service is having trouble. Try again in a few minutes.";

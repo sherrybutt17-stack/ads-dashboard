@@ -7,6 +7,7 @@ import {
   type TestDb,
 } from "@/lib/metrics/__testdb__/harness";
 import type { Client } from "@/db/schema";
+import { REQUIRED_CANONICAL_STAGES } from "@/lib/stages";
 
 /**
  * The connection health checklist, against a real Postgres.
@@ -98,6 +99,17 @@ async function seedLeads(n: number, clientId = CLIENT_A) {
                '2026-08-10T12:00:00Z', 'dk-${clientId.slice(0, 4)}-${i}')`,
     );
   }
+}
+
+/** A finished stage mapping: one GHL stage per required step, less any skipped. */
+async function mapAllStages(clientId = CLIENT_A, skip: string[] = []) {
+  const values = REQUIRED_CANONICAL_STAGES.filter((s) => !skip.includes(s))
+    .map((s, i) => `('${clientId}', 'pip', 'stage-${i}-${s}', '${s}')`)
+    .join(", ");
+  await run(
+    `INSERT INTO pipeline_stages (client_id, ghl_pipeline_id, ghl_stage_id, canonical_stage)
+     VALUES ${values}`,
+  );
 }
 
 beforeAll(async () => {
@@ -556,6 +568,12 @@ describe("the client-list badge", () => {
   const connected = (over: Partial<Client> = {}) =>
     client({ ghlAuthMethod: "pit", ghlTokenEncrypted: "tok", lastSyncedAt: NOW, ...over });
 
+  // A set-up client's mapping. The badge reads it too now; these tests are
+  // about the ad side, and "the badge says why" below is about the mapping.
+  beforeEach(async () => {
+    await mapAllStages();
+  });
+
   /*
    * These two carry their own platform's sync time, an hour before NOW. They
    * used to pass on `connected()`'s Meta time alone — a value no Google-only
@@ -854,5 +872,116 @@ describe("Meta freshness", () => {
     await seedRun({ since: "2026-07-22", until: "2026-08-18", accounts: 1 });
     const c = await check("meta_fresh");
     expect(c.level).toBe("green");
+  });
+});
+
+describe("the client-list badge says why", () => {
+  /*
+   * 🔴 The badge said "Live" over a client whose own Connections page said a
+   * stage needed mapping: it never looked at the mapping. It reads the same
+   * rows as the checklist now, and says what it found in a few words, so the
+   * list can tell "2 stages to map" from "CRM quiet 4d" without a click.
+   */
+  const connected = (over: Partial<Client> = {}) =>
+    client({ ghlAuthMethod: "pit", ghlTokenEncrypted: "tok", lastSyncedAt: NOW, ...over });
+
+  beforeEach(async () => {
+    await run(`DELETE FROM tag_stage_mappings`);
+    await run(
+      `INSERT INTO meta_ad_accounts (client_id, ad_account_id) VALUES ('${CLIENT_A}', 'act_1')`,
+    );
+  });
+
+  it("is green, with no reason, when everything is mapped and flowing", async () => {
+    await mapAllStages();
+    expect(await health.quickHealthReport(connected())).toEqual({ level: "green", reason: null });
+  });
+
+  it("🔴 a stage GHL sent that nobody mapped is amber, as on the Connections page", async () => {
+    await mapAllStages();
+    await run(
+      `INSERT INTO pipeline_stages (client_id, ghl_pipeline_id, ghl_stage_id, canonical_stage, discovered_from_webhook)
+       VALUES ('${CLIENT_A}', 'pip', 'brand-new-stage', NULL, true)`,
+    );
+    expect(await health.quickHealthReport(connected())).toEqual({
+      level: "amber",
+      reason: "1 stage to map",
+    });
+    // The checklist reads the same row the same way.
+    expect((await check("unknown_stages", connected())).level).toBe("amber");
+  });
+
+  it("a required step with no stage bound is amber too", async () => {
+    await mapAllStages(CLIENT_A, ["closed_won"]);
+    expect(await health.quickHealthReport(connected())).toEqual({
+      level: "amber",
+      reason: "1 stage to map",
+    });
+    expect((await check("stage_mapping", connected())).level).toBe("amber");
+  });
+
+  it("no stages at all is red, as the checklist's mapping row is", async () => {
+    expect(await health.quickHealthReport(connected())).toEqual({
+      level: "red",
+      reason: "Stages not mapped yet",
+    });
+    expect((await check("stage_mapping", connected())).level).toBe("red");
+  });
+
+  it("a client counted by tags is judged by its tags, not by its stages", async () => {
+    const tags = connected({ crmMappingMode: "tags" });
+    expect(await health.quickHealthReport(tags)).toEqual({
+      level: "amber",
+      reason: "No lead tags mapped",
+    });
+    await run(
+      `INSERT INTO tag_stage_mappings (client_id, tag, canonical_stage)
+       VALUES ('${CLIENT_A}', 'fb lead', 'new_lead')`,
+    );
+    expect(await health.quickHealthReport(tags)).toEqual({ level: "green", reason: null });
+
+    // "Every new contact counts as a lead" needs no tag at all.
+    await run(`DELETE FROM tag_stage_mappings`);
+    expect(
+      await health.quickHealthReport(
+        connected({ crmMappingMode: "tags", tagLeadEveryContact: true }),
+      ),
+    ).toEqual({ level: "green", reason: null });
+  });
+
+  it("a CRM quiet for more than 72 hours is amber, with how long", async () => {
+    await mapAllStages();
+    // Four days and five hours before NOW.
+    const quiet = connected({ lastWebhookAt: new Date("2026-08-14T12:00:00Z") });
+    expect(await health.quickHealthReport(quiet)).toEqual({
+      level: "amber",
+      reason: "CRM quiet 4d",
+    });
+    expect((await check("webhook", quiet)).level).toBe("amber");
+  });
+
+  it("names stale ad data", async () => {
+    await mapAllStages();
+    expect(
+      await health.quickHealthReport(connected({ lastSyncedAt: new Date("2026-08-15T00:00:00Z") })),
+    ).toEqual({ level: "amber", reason: "Ad data 3d old" });
+  });
+
+  it("🔴 gives only the worst level's reasons: red hides amber", async () => {
+    // Seven stages to map (amber) under a CRM that isn't connected (red).
+    await run(
+      `INSERT INTO pipeline_stages (client_id, ghl_pipeline_id, ghl_stage_id, canonical_stage, discovered_from_webhook)
+       VALUES ('${CLIENT_A}', 'pip', 'brand-new-stage', NULL, true)`,
+    );
+    expect(await health.quickHealthReport(connected({ ghlTokenEncrypted: null }))).toEqual({
+      level: "red",
+      reason: "CRM not connected",
+    });
+  });
+
+  it("quickHealth is the same verdict, level only", async () => {
+    expect(await health.quickHealth(connected())).toBe("red");
+    await mapAllStages();
+    expect(await health.quickHealth(connected())).toBe("green");
   });
 });

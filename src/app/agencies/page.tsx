@@ -7,6 +7,7 @@ import { NO_AGENCIES_ASSIGNED } from "@/lib/integrations-shared";
 import { AgencyShell } from "@/components/AgencyShell";
 import { PageTitle } from "@/components/PageTitle";
 import { AgenciesTable } from "@/components/AgenciesTable";
+import { PRODUCT_NAME } from "@/lib/brand";
 
 export const dynamic = "force-dynamic";
 
@@ -31,13 +32,13 @@ export default async function AgenciesPage() {
   const agencyCount = data.agencies.length;
 
   return (
-    <AgencyShell session={session} brandName="Platform admin">
+    <AgencyShell session={session} brandName={`${PRODUCT_NAME} admin`}>
       <main className="mx-auto w-full max-w-[1280px] px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
         <PageTitle
           title="Agencies"
           subtitle={`${
             assigned ? "The agencies assigned to you." : "Every agency on the platform."
-          } Only the Growth Guild team sees this page.`}
+          } Only the ${PRODUCT_NAME} team sees this page.`}
         />
 
         <div className="mb-6 grid grid-cols-1 gap-3 sm:grid-cols-2">

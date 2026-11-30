@@ -3,7 +3,7 @@ import { listClientsForSession } from "@/lib/clients";
 import { listAdAccounts } from "@/lib/meta/accounts";
 import { googleAccountNamesForDisplay } from "@/lib/google/accounts";
 import { tiktokAdvertiserNamesForDisplay } from "@/lib/tiktok/accounts";
-import { quickHealth } from "@/lib/health";
+import { quickHealthReport } from "@/lib/health";
 import { getSessionUser, isAgencyOperator, isSuperadmin } from "@/lib/auth";
 import { platformAgencyScope, platformCan } from "@/lib/platform-roles";
 import { mayRunOwnAgency, platformLandingPath } from "@/lib/user-access";
@@ -177,7 +177,7 @@ export default async function ClientsPage() {
         adAccounts: ads.count,
         ghlConnected: Boolean(c.ghlLocationId || c.ghlShareInstallationId),
         accent: accentFor(c.id, branding),
-        health: await quickHealth(c),
+        ...(await quickHealthReport(c).then((h) => ({ health: h.level, healthReason: h.reason }))),
         churn: churnLevel.get(c.slug),
       };
     }),

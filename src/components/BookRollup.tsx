@@ -356,9 +356,9 @@ export function BookRollupPanel({
             )}
 
             <p className="text-xs leading-relaxed" style={{ color: "var(--text-muted)" }}>
-              Spend is Meta and Google together, so cost per lead here is blended
-              across both — each client&rsquo;s own dashboard reports the two
-              separately. {REACH_NOT_AGGREGATABLE}
+              Spend is Meta, Google and TikTok together, so cost per lead here is
+              blended across all three — each client&rsquo;s own dashboard reports
+              each platform separately. {REACH_NOT_AGGREGATABLE}
             </p>
           </div>
         </>

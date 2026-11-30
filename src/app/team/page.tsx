@@ -5,6 +5,7 @@ import { assignablePlatformRoles, effectivePlatformRole, platformCan } from "@/l
 import { AgencyShell } from "@/components/AgencyShell";
 import { PageTitle } from "@/components/PageTitle";
 import { TeamRoles } from "@/components/TeamRoles";
+import { PRODUCT_NAME } from "@/lib/brand";
 
 export const dynamic = "force-dynamic";
 
@@ -26,7 +27,7 @@ export default async function TeamPage() {
   ]);
 
   return (
-    <AgencyShell session={session} brandName="Platform admin">
+    <AgencyShell session={session} brandName={`${PRODUCT_NAME} admin`}>
       <main className="mx-auto w-full max-w-[1280px] px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
         <PageTitle
           title="Team & roles"

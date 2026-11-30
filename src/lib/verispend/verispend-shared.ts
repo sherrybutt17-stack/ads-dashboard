@@ -34,18 +34,48 @@ export const BILLING_STATUSES = [
 ] as const;
 export type BillingStatus = (typeof BILLING_STATUSES)[number];
 
+/**
+ * One line of a plan's feature list. `soon`: sold as part of the plan but not
+ * built yet, and shown as "Coming soon" until it is.
+ */
+export interface PlanBullet {
+  text: string;
+  soon?: true;
+}
+
+/**
+ * AI runs are counted per plan (Stripe holds the numbers), but nothing uses
+ * them yet: the AI features they pay for are still to be built.
+ */
+export const AI_RUNS_LIVE = false;
+
 /** Product copy that is not a price. Numbers (price, AI runs) come from Stripe. */
 export const PLAN_COPY: Record<
   VerispendPlanId,
-  { name: string; bullets: readonly [string, string]; badge: string | null }
+  { name: string; bullets: readonly PlanBullet[]; badge: string | null }
 > = {
-  starter: { name: "Starter", bullets: ["CRM and ad platform connections", "Email support"], badge: null },
+  starter: {
+    name: "Starter",
+    bullets: [{ text: "CRM and ad platform connections" }, { text: "Email support" }],
+    badge: null,
+  },
   growth: {
     name: "Growth",
-    bullets: ["Analytics, search and social connections", "Priority support, same-day replies"],
+    bullets: [
+      { text: "Analytics, search and social connections", soon: true },
+      { text: "Priority support, same-day replies" },
+    ],
     badge: "Popular",
   },
-  scale: { name: "Scale", bullets: ["Everything in Growth", "Named account manager and onboarding calls"], badge: null },
+  scale: {
+    name: "Scale",
+    bullets: [
+      { text: "AI assistant for each client, across all their connected accounts", soon: true },
+      { text: "Everything in Growth" },
+      { text: "Named account manager and onboarding calls" },
+    ],
+    badge: null,
+  },
 };
 
 export interface PlanOffer {

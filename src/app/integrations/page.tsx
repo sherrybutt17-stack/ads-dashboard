@@ -6,6 +6,7 @@ import { KIND_LABEL, NO_AGENCIES_ASSIGNED, type IntegrationKind } from "@/lib/in
 import { AgencyShell } from "@/components/AgencyShell";
 import { PageTitle } from "@/components/PageTitle";
 import { IntegrationsTable } from "@/components/IntegrationsTable";
+import { PRODUCT_NAME } from "@/lib/brand";
 
 export const dynamic = "force-dynamic";
 
@@ -35,7 +36,7 @@ export default async function IntegrationsPage() {
     .join(" · ");
 
   return (
-    <AgencyShell session={session} brandName="Platform admin">
+    <AgencyShell session={session} brandName={`${PRODUCT_NAME} admin`}>
       <main className="mx-auto w-full max-w-[1280px] px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
         <PageTitle
           title="Integrations"
@@ -43,7 +44,7 @@ export default async function IntegrationsPage() {
             assigned
               ? "Every account connected by clients in the agencies assigned to you."
               : "Every account connected by every client, across all agencies."
-          } Only the Growth Guild team sees this page.`}
+          } Only the ${PRODUCT_NAME} team sees this page.`}
         />
 
         <div className="mb-6 grid grid-cols-1 gap-3 sm:grid-cols-2">

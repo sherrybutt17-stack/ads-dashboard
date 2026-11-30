@@ -7,6 +7,7 @@ import { getAgencySettings } from "@/lib/branding-store";
 import { AgencyShell } from "@/components/AgencyShell";
 import { PageTitle } from "@/components/PageTitle";
 import { SupportInbox } from "@/components/SupportInbox";
+import { PRODUCT_NAME } from "@/lib/brand";
 
 export const dynamic = "force-dynamic";
 
@@ -30,7 +31,7 @@ export default async function SupportPage() {
   const now = new Date().toISOString();
 
   return (
-    <AgencyShell session={session} brandName={platform ? "Platform admin" : agency?.agencyName}>
+    <AgencyShell session={session} brandName={platform ? `${PRODUCT_NAME} admin` : agency?.agencyName}>
       <main className="mx-auto w-full max-w-[1100px] px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
         <PageTitle
           title={platform ? "Support inbox" : "Support"}

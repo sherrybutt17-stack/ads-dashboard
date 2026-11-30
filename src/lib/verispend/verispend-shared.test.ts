@@ -3,6 +3,7 @@ import {
   BILLING_STATUSES,
   DEFAULT_PLAN,
   MIN_BILLED_ACCOUNTS,
+  AI_RUNS_LIVE,
   PLAN_COPY,
   TRIAL,
   VERISPEND_PLAN_IDS,
@@ -36,9 +37,22 @@ describe("the shared constants", () => {
   it("has copy for every plan, and only Growth carries the Popular badge", () => {
     for (const id of VERISPEND_PLAN_IDS) {
       expect(PLAN_COPY[id].name).toBeTruthy();
-      expect(PLAN_COPY[id].bullets).toHaveLength(2);
+      expect(PLAN_COPY[id].bullets.length).toBeGreaterThanOrEqual(2);
     }
     expect(VERISPEND_PLAN_IDS.filter((id) => PLAN_COPY[id].badge)).toEqual(["growth"]);
+  });
+
+  it("🔴 sells nothing unbuilt as if it were here: those lines are marked coming soon", () => {
+    // The plan page sold analytics connections and AI that did not exist.
+    // Each such line must carry `soon` until the feature ships.
+    const soon = VERISPEND_PLAN_IDS.flatMap((id) =>
+      PLAN_COPY[id].bullets.filter((b) => b.soon).map((b) => `${id}: ${b.text}`),
+    );
+    expect(soon).toEqual([
+      "growth: Analytics, search and social connections",
+      "scale: AI assistant for each client, across all their connected accounts",
+    ]);
+    expect(AI_RUNS_LIVE).toBe(false);
   });
 
   it("recognises plan ids and statuses, and nothing else", () => {

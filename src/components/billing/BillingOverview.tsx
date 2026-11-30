@@ -2,7 +2,9 @@ import Link from "next/link";
 import { PageTitle } from "@/components/PageTitle";
 import { Icon, type IconName } from "@/components/Icon";
 import { ManageBillingButton, RefreshButton } from "@/components/billing/BillingButtons";
+import { ComingSoon } from "@/components/billing/ComingSoon";
 import {
+  AI_RUNS_LIVE,
   TRIAL,
   clientAccountsLabel,
   firstOfNextMonthUtc,
@@ -14,6 +16,7 @@ import {
   type CardSummary,
   type InvoiceStatus,
 } from "@/lib/verispend/verispend-shared";
+import { PRODUCT_NAME } from "@/lib/brand";
 
 /**
  * The agency's Billing page body: plan, payment method, invoices, and the
@@ -457,11 +460,13 @@ function PlanCard({ view }: { view: BillingView }) {
             {`${plan.aiRunsIncluded.toLocaleString("en-US")} AI runs per client account a month${
               n > 0 ? ` (${(plan.aiRunsIncluded * n).toLocaleString("en-US")} in total)` : ""
             }`}
+            {!AI_RUNS_LIVE && <ComingSoon />}
           </Bullet>
         )}
         {view.status === "trialing" && (
           <Bullet>
-            {`Free trial: up to ${TRIAL.maxClientAccounts} client accounts and ${TRIAL.aiRunsPerAccount} AI runs each`}
+            {`Free trial: up to ${TRIAL.maxClientAccounts} client accounts` +
+              (AI_RUNS_LIVE ? ` and ${TRIAL.aiRunsPerAccount} AI runs each` : "")}
           </Bullet>
         )}
         {view.setupFeeWaived && (
@@ -545,7 +550,7 @@ function PaymentCard({ view }: { view: BillingView }) {
       )}
 
       <p className="mt-auto text-[12px] leading-relaxed" style={{ color: "var(--text-muted)" }}>
-        Cards are entered on Stripe’s secure page. Growth Guild keeps only the brand, last 4 digits and expiry.
+        Cards are entered on Stripe’s secure page. {PRODUCT_NAME} keeps only the brand, last 4 digits and expiry.
       </p>
     </section>
   );

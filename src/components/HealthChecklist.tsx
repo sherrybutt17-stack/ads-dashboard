@@ -29,12 +29,24 @@ const LEVEL_META: Record<
   unknown: { color: "var(--text-muted)", icon: "help", label: "Unknown" },
 };
 
-export function HealthBadge({ level }: { level: HealthLevel }) {
+export function HealthBadge({
+  level,
+  reason,
+}: {
+  level: HealthLevel;
+  /**
+   * Why it isn't green, in a few words ("2 stages to map"). Shown in place of
+   * the level's word, which stays for screen readers: the dot's colour and
+   * icon already say the level to everyone who can see them.
+   */
+  reason?: string | null;
+}) {
   const m = LEVEL_META[level];
   return (
     <span
       className="inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] font-medium"
       style={{ background: "var(--surface-2)", color: "var(--text-secondary)" }}
+      title={reason ? `${m.label}: ${reason}` : undefined}
     >
       <span
         aria-hidden="true"
@@ -43,7 +55,14 @@ export function HealthBadge({ level }: { level: HealthLevel }) {
       >
         <Icon name={m.icon} size={9} style={{ strokeWidth: 3 }} />
       </span>
-      {m.label}
+      {reason ? (
+        <>
+          <span className="sr-only">{m.label}: </span>
+          {reason}
+        </>
+      ) : (
+        m.label
+      )}
     </span>
   );
 }

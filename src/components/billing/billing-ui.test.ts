@@ -83,7 +83,7 @@ describe("BillingOverview", () => {
     expect(html).toContain('<span class="badge badge-good">Active</span>');
     expect(t).toContain("$60a month · 5 client accounts × $12");
     expect(t).toContain("Every feature in your plan, any number of ad accounts per client, no seat fees");
-    expect(t).toContain("40 AI runs per client account a month (200 in total)");
+    expect(t).toContain("40 AI runs per client account a month (200 in total)Coming soon");
     expect(t).toContain("Next invoiceDec 1 · $60.00");
     expect(t).toContain("Charged toVisa •• 4242");
     expect(t).toContain("•••• •••• •••• 4242");
@@ -91,7 +91,7 @@ describe("BillingOverview", () => {
     expect(t).toContain(
       "Add a client any time: it’s billed from your next invoice. Removing one stops billing from the following month. Whole months only.",
     );
-    expect(t).toContain("Cards are entered on Stripe’s secure page. Growth Guild keeps only the brand, last 4 digits and expiry.");
+    expect(t).toContain("Cards are entered on Stripe’s secure page. Verispend keeps only the brand, last 4 digits and expiry.");
     for (const button of ["Manage billing", "Change plan", "Change card"]) expect(t).toContain(button);
     // A healthy plan wears no banner, and nothing test-mode or setup-fee shaped.
     expect(html).not.toContain('role="status"');
@@ -186,7 +186,9 @@ describe("BillingOverview", () => {
   }
 
   it("lists the trial's own limits while trialing", () => {
-    expect(text(overview(trialing()))).toContain("Free trial: up to 10 client accounts and 10 AI runs each");
+    // No AI runs promised for the trial while AI isn't live.
+    expect(text(overview(trialing()))).toContain("Free trial: up to 10 client accounts");
+    expect(text(overview(trialing()))).not.toContain("10 AI runs each");
     expect(text(overview(view()))).not.toContain("Free trial: up to");
   });
 
@@ -418,10 +420,14 @@ describe("PlanPicker", () => {
     expect(at("Growth")).toBeLessThan(at("Scale"));
     for (const price of ["$7/ client account", "$12/ client account", "$18/ client account"]) expect(t).toContain(price);
     for (const runs of ["10 AI runs per client account", "40 AI runs per client account", "100 AI runs per client account"]) {
-      expect(t).toContain(runs);
+      expect(t).toContain(`${runs}Coming soon`);
     }
     expect(t).toContain("CRM and ad platform connections");
     expect(t).toContain("Named account manager and onboarding calls");
+    // Built features carry no tag; unbuilt ones do.
+    expect(t).not.toContain("CRM and ad platform connectionsComing soon");
+    expect(t).toContain("Analytics, search and social connectionsComing soon");
+    expect(t).toContain("AI assistant for each client, across all their connected accountsComing soon");
     expect(html.match(/>Popular</g)).toHaveLength(1);
 
     const tiles = html.split("<button").filter((b) => b.includes("aria-pressed="));
@@ -440,7 +446,8 @@ describe("PlanPicker", () => {
     expect(html).toContain('aria-label="Fewer"');
     expect(html).toContain('aria-label="More"');
     expect(t).toContain("client accounts on Growth");
-    expect(t).toContain("$96a month · 320 AI runs");
+    // AI runs are listed, and say they aren't here yet.
+    expect(t).toContain("$96a month · 320 AI runsComing soon");
     expect(t).toContain("An estimate. You’re billed for the client accounts you actually have on the 1st of each month.");
   });
 
@@ -457,7 +464,7 @@ describe("PlanPicker", () => {
     expect(t).toContain("How do you want to start?");
     expect(t).toContain("Free for 14 days");
     expect(t).toContain(
-      "No card needed. Up to 10 client accounts and 10 AI runs each. Add a card before the trial ends so your dashboards don’t pause.",
+      "No card needed. Up to 10 client accounts. Add a card before the trial ends so your dashboards don’t pause.",
     );
     expect(radio(html, "trial")).toContain('checked=""');
     expect(radio(html, "buy")).not.toContain("checked");
@@ -497,7 +504,7 @@ describe("PlanPicker", () => {
 
   it("says where the card goes, and what the app keeps", () => {
     expect(text(picker())).toContain(
-      "Card details are entered on Stripe’s secure page. Growth Guild keeps only the card brand, last 4 digits and expiry.",
+      "Card details are entered on Stripe’s secure page. Verispend keeps only the card brand, last 4 digits and expiry.",
     );
   });
 });
@@ -505,7 +512,13 @@ describe("PlanPicker", () => {
 const STATUSES: BillingStatus[] = ["trialing", "active", "past_due", "paused", "canceled", "unpaid", "incomplete"];
 
 describe("the brand", () => {
-  it("never shows the word Verispend, in any state", () => {
+  /*
+   * Inverted on 30 Nov 2026: the product is called Verispend inside the app
+   * from now on (`lib/brand.ts`). Billing is the product billing an agency, so
+   * it must never present itself as "Growth Guild", the company, or as one of
+   * the agencies on it.
+   */
+  it("never calls the product Growth Guild, in any state", () => {
     const pages = [
       picker(),
       picker({ trialAvailable: false, catalog: { ...CATALOG, setupFeeWaived: { amount: 150000 } } }),
@@ -513,7 +526,9 @@ describe("the brand", () => {
       overview(trialing(), "trial"),
       overview(view(), "buy"),
     ];
-    for (const html of pages) expect(html).not.toMatch(/verispend/i);
+    for (const html of pages) expect(html).not.toMatch(/growth guild/i);
+    // And it does name itself where it speaks for the product.
+    expect(text(overview(view()))).toContain("Verispend keeps only");
   });
 });
 

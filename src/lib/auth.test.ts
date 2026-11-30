@@ -213,6 +213,12 @@ const CLIENT_TIER_ROUTES: string[] = [
   "c/[slug]/board/route.ts",
   "c/[slug]/board/data/route.ts",
   "c/[slug]/board/pdf/route.ts",
+  /*
+   * Their own report as a PDF: the document they already see at
+   * `/c/<slug>/report`, and the one a share link shows anyone. The report page
+   * showed clients the Download PDF button while this route refused them.
+   */
+  "c/[slug]/report-pdf/route.ts",
 ];
 
 function requiredTier(rel: string): Tier {

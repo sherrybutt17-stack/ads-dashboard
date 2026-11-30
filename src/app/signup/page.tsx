@@ -98,7 +98,7 @@ export default function SignupPage() {
           autoFocus
           value={agencyName}
           onChange={(e) => setAgencyName(e.target.value)}
-          placeholder="Growth Guild"
+          placeholder="e.g. Northside Marketing"
         />
         <AuthField
           label="Your name"

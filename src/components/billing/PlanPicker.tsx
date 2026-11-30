@@ -3,7 +3,9 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { useRouter } from "next/navigation";
 import { Icon } from "@/components/Icon";
+import { ComingSoon } from "@/components/billing/ComingSoon";
 import {
+  AI_RUNS_LIVE,
   DEFAULT_PLAN,
   PLAN_COPY,
   TRIAL,
@@ -11,10 +13,12 @@ import {
   formatDay,
   formatUsd,
   type CatalogView,
+  type PlanBullet,
   type PlanOffer,
   type StartMode,
   type VerispendPlanId,
 } from "@/lib/verispend/verispend-shared";
+import { PRODUCT_NAME } from "@/lib/brand";
 
 /**
  * The plan step of sign-up: three plan tiles, an estimate the agency can
@@ -212,6 +216,7 @@ export function PlanPicker({
           </span>
           <span className="text-[13px]" style={{ color: "var(--text-muted)" }}>
             {`a month · ${est.runs.toLocaleString("en-US")} AI runs`}
+            {!AI_RUNS_LIVE && <ComingSoon />}
           </span>
         </p>
       </div>
@@ -229,7 +234,8 @@ export function PlanPicker({
               onSelect={() => setMode("trial")}
               title={`Free for ${TRIAL.days} days`}
               body={
-                `No card needed. Up to ${TRIAL.maxClientAccounts} client accounts and ${TRIAL.aiRunsPerAccount} AI runs each. ` +
+                `No card needed. Up to ${TRIAL.maxClientAccounts} client accounts` +
+                (AI_RUNS_LIVE ? ` and ${TRIAL.aiRunsPerAccount} AI runs each. ` : ". ") +
                 "Add a card before the trial ends so your dashboards don’t pause."
               }
             />
@@ -274,7 +280,7 @@ export function PlanPicker({
       )}
 
       <p className="mt-8 text-[12px]" style={{ color: "var(--text-muted)" }}>
-        Card details are entered on Stripe’s secure page. Growth Guild keeps only the card brand, last 4 digits and expiry.
+        Card details are entered on Stripe’s secure page. {PRODUCT_NAME} keeps only the card brand, last 4 digits and expiry.
       </p>
     </div>
   );
@@ -282,7 +288,13 @@ export function PlanPicker({
 
 function PlanTile({ plan, selected, onSelect }: { plan: PlanOffer; selected: boolean; onSelect: () => void }) {
   const copy = PLAN_COPY[plan.id];
-  const bullets = [`${plan.aiRunsIncluded.toLocaleString("en-US")} AI runs per client account`, ...(copy?.bullets ?? [])];
+  const bullets: PlanBullet[] = [
+    {
+      text: `${plan.aiRunsIncluded.toLocaleString("en-US")} AI runs per client account`,
+      ...(AI_RUNS_LIVE ? {} : { soon: true as const }),
+    },
+    ...(copy?.bullets ?? []),
+  ];
   /*
    * Selected: the accent edge (doubled with a ring, so it reads at a glance)
    * on the violet wash. The "Popular" pill is that same wash, so on a selected
@@ -335,9 +347,18 @@ function PlanTile({ plan, selected, onSelect }: { plan: PlanOffer; selected: boo
       </span>
       <span className="flex flex-col gap-2 text-[13px] leading-snug" style={{ color: "var(--text-secondary)" }}>
         {bullets.map((b) => (
-          <span key={b} className="flex items-start gap-2">
-            <Icon name="check" size={14} className="mt-[2px] shrink-0" style={{ color: "var(--accent)" }} />
-            <span>{b}</span>
+          <span key={b.text} className="flex items-start gap-2">
+            {/* A tick says "you get this". Not yet, for a feature still to come. */}
+            <Icon
+              name={b.soon ? "plus" : "check"}
+              size={14}
+              className="mt-[2px] shrink-0"
+              style={{ color: b.soon ? "var(--text-muted)" : "var(--accent)" }}
+            />
+            <span>
+              {b.text}
+              {b.soon && <ComingSoon />}
+            </span>
           </span>
         ))}
       </span>

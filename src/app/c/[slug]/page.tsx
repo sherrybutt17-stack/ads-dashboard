@@ -86,7 +86,15 @@ export default async function ClientDashboard({
   // dashboards. `staff` also drives whether the admin chrome (Setup) renders.
   const session = await getSessionUser();
   if (!canAccessSlug(session, slug)) redirect("/");
-  const staff = isAgencyOperator(session);
+  const operator = isAgencyOperator(session);
+  /*
+   * "Preview as client", from the Sections drawer: an agency login sees this
+   * page as the client's login would — the client's own layout, and none of
+   * the agency's chrome or staff-only sections. It can only take things away,
+   * never add any, so a client sending `?view=client` changes nothing.
+   */
+  const previewAsClient = operator && sp.view === "client";
+  const staff = operator && !previewAsClient;
 
   /*
    * Stale-while-revalidate: if the last ad-platform sync is older than 15
@@ -169,7 +177,7 @@ export default async function ClientDashboard({
    * Run in parallel with the layout read, it adds no serial step.
    */
   const [storedLayout, connected] = await Promise.all([
-    getLayout(client.id, defaultAudience(session)),
+    getLayout(client.id, previewAsClient ? "client" : defaultAudience(session)),
     connectedAdPlatforms(client.id),
   ]);
   /*
@@ -373,7 +381,7 @@ export default async function ClientDashboard({
    * a bare URL, a bare URL now opens their own platform — and the button would
    * have reloaded the page it was meant to leave.
    */
-  const hrefWith = (over: { platform?: AdPlatform; tab?: string }) => {
+  const hrefWith = (over: { platform?: AdPlatform; tab?: string; preview?: boolean }) => {
     const params = new URLSearchParams();
     if (sp.days) params.set("days", String(sp.days));
     if (sp.start) params.set("start", sp.start);
@@ -382,6 +390,8 @@ export default async function ClientDashboard({
     if (linkCarriesPlatform(p, opensOn)) params.set("platform", p);
     const t = over.tab ?? activeGroup;
     if (t !== "overview") params.set("tab", t);
+    // A preview stays a preview while its tabs and platforms are clicked.
+    if (over.preview ?? previewAsClient) params.set("view", "client");
     const qs = params.toString();
     return qs ? `/c/${slug}?${qs}` : `/c/${slug}`;
   };
@@ -533,6 +543,29 @@ export default async function ClientDashboard({
       />
 
       <div className="app-frame flex min-w-0 flex-1 flex-col">
+        {previewAsClient && (
+          <div
+            role="status"
+            className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-b px-4 py-2 text-[12.5px] sm:px-6"
+            style={{
+              background: "var(--surface-2)",
+              borderColor: "var(--border)",
+              color: "var(--text-secondary)",
+            }}
+          >
+            <span>
+              You&rsquo;re previewing this dashboard as your client sees it: their sections, and none
+              of your agency&rsquo;s tools.
+            </span>
+            <Link
+              href={hrefWith({ preview: false })}
+              className="font-medium underline underline-offset-2"
+              style={{ color: "var(--text-primary)" }}
+            >
+              Back to your view
+            </Link>
+          </div>
+        )}
         {/*
           `.glass-bar` carries what four inline declarations used to: the
           translucent ground, the blur, the bottom hairline and a lit top edge.
@@ -687,6 +720,12 @@ export default async function ClientDashboard({
               <DateRangePicker currentLabel={data.range.label} />
               </div>
               <div className="flex flex-wrap items-center justify-end gap-2">
+              {/*
+                Not in a preview: an agency login saving from a client-mode
+                drawer would write its OWN layout (the server's default audience
+                for an operator), not the client's it was looking at.
+              */}
+              {!previewAsClient && (
               <CustomiseSections
                 slug={slug}
                 staff={staff}
@@ -702,6 +741,7 @@ export default async function ClientDashboard({
                   isNew: s.isNew,
                 }))}
               />
+              )}
               {/*
               Share and Export stay in the header while Report and Present moved
               to the sidebar, which looks inconsistent until you read it as the

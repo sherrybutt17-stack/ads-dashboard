@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { PRODUCT_NAME } from "@/lib/brand";
 
 /**
  * The frame every signed-out page sits in: login, signup, forgot, reset, verify.
@@ -63,7 +64,7 @@ export function AuthShell({
             >
               ◆
             </div>
-            <div className="text-[15px] font-semibold">Ads + CRM</div>
+            <div className="text-[15px] font-semibold">{PRODUCT_NAME}</div>
           </div>
 
           <div className="relative">
@@ -115,7 +116,7 @@ export function AuthShell({
                   className="text-[15px] font-semibold"
                   style={{ color: "var(--text-primary)" }}
                 >
-                  Ads + CRM
+                  {PRODUCT_NAME}
                 </div>
                 <div className="text-[11px]" style={{ color: "var(--text-muted)" }}>
                   Live pipeline reporting

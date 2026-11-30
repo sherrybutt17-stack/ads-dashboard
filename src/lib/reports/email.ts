@@ -1,4 +1,5 @@
-import { FREE_MAIL_DOMAINS } from "@/lib/email-domains/identity";
+import { FREE_MAIL_DOMAINS, addressOf, formatFrom } from "@/lib/email-domains/identity";
+import { PRODUCT_NAME } from "@/lib/brand";
 
 /**
  * Sending an email.
@@ -55,11 +56,17 @@ function senderAddress(): string | undefined {
 
 export function emailConfig(): EmailConfig | null {
   const key = process.env.RESEND_API_KEY;
-  const from = senderAddress();
-  if (!key || !from) return null;
+  const configured = senderAddress();
+  if (!key || !configured) return null;
   return {
     key,
-    from,
+    /*
+     * The ADDRESS is the environment's; the NAME is the product's. Any name in
+     * the variable is replaced, so renaming the product never waits on an
+     * environment change, and an agency's mail on our address reads
+     * "<Agency> via Verispend" (`platformSenderName`).
+     */
+    from: formatFrom(PRODUCT_NAME, addressOf(configured)),
     url: process.env.RESEND_API_URL || DEFAULT_URL,
     replyTo: process.env.REPORT_REPLY_TO || undefined,
   };

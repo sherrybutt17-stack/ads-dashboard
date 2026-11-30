@@ -117,7 +117,7 @@ describe("--yes", () => {
     expect(portal.metadata).toEqual({ app: "verispend" });
     expect(portal.default_return_url).toBe(`${DEFAULT_APP_URL}/billing`);
     expect(portal.business_profile).toMatchObject({
-      headline: "Growth Guild billing",
+      headline: "Verispend billing",
       privacy_policy_url: `${DEFAULT_APP_URL}/legal/privacy`,
       terms_of_service_url: `${DEFAULT_APP_URL}/legal/terms`,
     });

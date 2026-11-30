@@ -48,14 +48,24 @@ describe("configuration", () => {
     // "email not configured" despite a verified sender being present.
     delete process.env.REPORT_FROM;
     process.env.RESEND_FROM = "Growth Guild <noreply@send.example.com>";
-    expect(emailConfig()?.from).toBe("Growth Guild <noreply@send.example.com>");
+    expect(emailConfig()?.from).toBe("Verispend <noreply@send.example.com>");
     delete process.env.RESEND_FROM;
   });
 
   it("prefers REPORT_FROM when both are set", () => {
     process.env.RESEND_FROM = "other@send.example.com";
-    expect(emailConfig()?.from).toBe("reports@growthguild.us");
+    expect(emailConfig()?.from).toBe("Verispend <reports@growthguild.us>");
     delete process.env.RESEND_FROM;
+  });
+
+  it("🔴 sends under the product's name, whatever name the variable carries", () => {
+    // The address is configuration; the name is the brand. A rename must not
+    // wait for someone with access to the hosting settings.
+    process.env.REPORT_FROM = "Growth Guild <noreply@send.example.com>";
+    expect(emailConfig()?.from).toBe("Verispend <noreply@send.example.com>");
+    process.env.REPORT_FROM = "noreply@send.example.com";
+    expect(emailConfig()?.from).toBe("Verispend <noreply@send.example.com>");
+    process.env.REPORT_FROM = "reports@growthguild.us";
   });
 
   it("honours a URL override", () => {

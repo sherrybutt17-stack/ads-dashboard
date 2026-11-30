@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import localFont from "next/font/local";
 import { GeistMono } from "geist/font/mono";
 import "./globals.css";
+import { PRODUCT_NAME } from "@/lib/brand";
 
 /*
  * Plus Jakarta Sans — the interface face.
@@ -38,11 +39,11 @@ const jakarta = localFont({
 
 export const metadata: Metadata = {
   /*
-   * The same name as the Google OAuth consent screen and /about. Google's
-   * reviewer watches the demo video go from the consent screen into the app,
-   * and a product called something else in the tab reads as a different app.
+   * The product's name. /about and the legal pages set their own titles and
+   * keep "Growth Guild" until Google approves the Google Ads connection, since
+   * Google's reviewer checks those against the consent screen (`lib/brand.ts`).
    */
-  title: "Growth Guild",
+  title: PRODUCT_NAME,
   description: "Advertising and CRM reporting — ad spend joined to real pipeline outcomes",
 };
 

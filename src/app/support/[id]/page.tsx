@@ -6,6 +6,7 @@ import { getAgencySettings } from "@/lib/branding-store";
 import { AgencyShell } from "@/components/AgencyShell";
 import { PageTitle } from "@/components/PageTitle";
 import { TicketThread } from "@/components/TicketThread";
+import { PRODUCT_NAME } from "@/lib/brand";
 
 export const dynamic = "force-dynamic";
 
@@ -25,7 +26,7 @@ export default async function TicketPage({ params }: { params: Promise<{ id: str
   const now = new Date().toISOString();
 
   return (
-    <AgencyShell session={session} brandName={platform ? "Platform admin" : agency?.agencyName}>
+    <AgencyShell session={session} brandName={platform ? `${PRODUCT_NAME} admin` : agency?.agencyName}>
       <main className="mx-auto w-full max-w-[1100px] px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
         <Link href="/support" className="mb-3 inline-block text-[13px]" style={{ color: "var(--text-secondary)" }}>
           ← {platform ? "Support inbox" : "All tickets"}

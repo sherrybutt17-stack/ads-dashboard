@@ -37,6 +37,8 @@ export interface ClientCard {
   adAccounts: number;
   ghlConnected: boolean;
   health: HealthLevel;
+  /** Why the badge isn't green, in a few words (`quickHealthReport`). */
+  healthReason?: string | null;
   churn?: ChurnLevel;
   /** This client's own colour — their brand colour, or the generated one. */
   accent: Accent;
@@ -312,7 +314,7 @@ function Card({ c, staff }: { c: ClientCard; staff: boolean }) {
           {/* Mirrors the panel above, so a flagged client is findable in the
               list without scrolling back up. */}
           <ChurnChip level={c.churn} />
-          {!c.firstWebhookAt && (
+          {!c.firstWebhookAt && !c.healthReason && (
             <span
               className="text-[11px] font-medium"
               style={{ color: "var(--status-critical)" }}
@@ -320,7 +322,7 @@ function Card({ c, staff }: { c: ClientCard; staff: boolean }) {
               No events yet
             </span>
           )}
-          <HealthBadge level={c.health} />
+          <HealthBadge level={c.health} reason={c.healthReason} />
         </div>
 
         {/*

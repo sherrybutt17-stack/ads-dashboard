@@ -238,6 +238,16 @@ describe("proxy carve-out for client-role users", () => {
     }
   });
 
+  it("lets a client download their own report as a PDF, read-only", () => {
+    // The report page shows clients a Download PDF button; this path used to
+    // refuse them, so the button failed for exactly the people it was shown to.
+    expect(clientApiCarveOut("/api/c/acme/report-pdf", "GET", MINE)).toBe(true);
+    expect(clientApiCarveOut("/api/c/rival/report-pdf", "GET", MINE)).toBe(false);
+    for (const m of ["PUT", "POST", "DELETE", "PATCH"]) {
+      expect(clientApiCarveOut("/api/c/acme/report-pdf", m, MINE), m).toBe(false);
+    }
+  });
+
   it("proxy.ts uses this rule rather than its own copy", async () => {
     // Guards the guard from the other direction: the decision table above is
     // only meaningful if the proxy actually calls into it.

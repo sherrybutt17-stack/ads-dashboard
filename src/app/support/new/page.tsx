@@ -6,6 +6,7 @@ import { getAgencySettings } from "@/lib/branding-store";
 import { AgencyShell } from "@/components/AgencyShell";
 import { PageTitle } from "@/components/PageTitle";
 import { NewTicketForm } from "@/components/NewTicketForm";
+import { PRODUCT_NAME } from "@/lib/brand";
 
 export const dynamic = "force-dynamic";
 
@@ -27,7 +28,7 @@ export default async function NewTicketPage() {
         </Link>
         <PageTitle
           title="New ticket"
-          subtitle="We email the Growth Guild team as soon as you send it. You get an email when they reply."
+          subtitle={`We email the ${PRODUCT_NAME} team as soon as you send it. You get an email when they reply.`}
         />
         <NewTicketForm clients={clientOptions} />
       </main>

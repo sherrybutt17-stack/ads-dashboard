@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { getSessionUser, agencyGuard } from "@/lib/auth";
+import { getSessionUser, clientAccessGuard } from "@/lib/auth";
 import { getClientForSession } from "@/lib/clients";
 import { record, requestContext } from "@/lib/audit";
 import { rateLimit } from "@/lib/rate-limit";
@@ -14,6 +14,11 @@ import { appBaseUrl } from "@/lib/app-url";
 
 /**
  * Download this report as a PDF.
+ *
+ * Client tier, like the board's PDF (`board/pdf`): the report is the document
+ * the client already sees at `/c/<slug>/report`, and the same one a share link
+ * shows anyone holding it, so a PDF of it publishes nothing new. It was staff
+ * only while the report page showed clients the button, which then failed.
  *
  * The flow is three steps and each one is deliberate:
  *
@@ -59,10 +64,10 @@ export async function GET(
   req: NextRequest,
   ctx: { params: Promise<{ slug: string }> },
 ) {
-  const denied = await agencyGuard();
+  const { slug } = await ctx.params;
+  const denied = await clientAccessGuard(slug);
   if (denied) return denied;
 
-  const { slug } = await ctx.params;
   /*
    * Tenant-scoped, ON TOP OF the guard above rather than instead of it. The
    * guard says who the caller is; this says the client is theirs. `slug` is

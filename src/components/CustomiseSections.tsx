@@ -46,6 +46,20 @@ export interface SectionChoice {
   isNew: boolean;
 }
 
+/**
+ * Whose layout the drawer edits. An agency login has two: its own, which is
+ * what it sees on this page, and the client's, which is what the client's
+ * login sees. "Lock this layout" only means anything on the client's.
+ */
+type Audience = "staff" | "client";
+
+/** This page as the client sees it, keeping the range and tab in view. */
+function previewHref(slug: string): string {
+  const q = new URLSearchParams(typeof window === "undefined" ? "" : window.location.search);
+  q.set("view", "client");
+  return `/c/${slug}?${q.toString()}`;
+}
+
 const CADENCE_NOTE: Record<SectionChoice["cadence"], string | null> = {
   range: null,
   fixed_windows: "Fixed trailing windows — ignores the date range",
@@ -71,13 +85,51 @@ export function CustomiseSections({
 }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
+  /*
+   * 🔴 An agency login used to have one drawer, and it edited the agency's
+   * OWN layout: no audience was ever sent, so the route saved to the caller's.
+   * "Lock this layout" therefore locked a view no client ever sees, and the
+   * client's dashboard stayed exactly as the client left it. The switch below
+   * makes the two views explicit; the lock lives on the client's.
+   */
+  const [audience, setAudience] = useState<Audience>("staff");
   const [choices, setChoices] = useState(initial);
+  /** The order as last loaded or saved, to tell an unsaved reorder. */
+  const [baseline, setBaseline] = useState(initial);
   const [isLocked, setIsLocked] = useState(locked);
   const [updatedAt, setUpdatedAt] = useState(initialUpdatedAt);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const readOnly = isLocked && !staff;
+  const editingClient = staff && audience === "client";
+  // A client login has one view and the server picks it; only staff name one.
+  const layoutUrl = staff
+    ? `/api/c/${slug}/layout?audience=${audience}`
+    : `/api/c/${slug}/layout`;
+
+  async function switchTo(next: Audience) {
+    if (next === audience || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await fetch(`/api/c/${slug}/layout?audience=${next}`);
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.layout) {
+        setError(json.error ?? "Could not load that layout");
+        return;
+      }
+      setAudience(next);
+      setChoices(json.layout.sections);
+      setBaseline(json.layout.sections);
+      setIsLocked(Boolean(json.layout.locked));
+      setUpdatedAt(json.layout.updatedAt ?? null);
+    } catch {
+      setError("Could not reach the server");
+    } finally {
+      setBusy(false);
+    }
+  }
 
   const toggle = useCallback((id: string) => {
     setChoices((prev) =>
@@ -107,18 +159,19 @@ export function CustomiseSections({
     setChoices((prev) => moveSection(prev, id, direction) as SectionChoice[]);
   }, []);
 
-  const moved = orderChanged(initial, choices);
+  const moved = orderChanged(baseline, choices);
 
   async function save() {
     setBusy(true);
     setError(null);
     try {
-      const res = await fetch(`/api/c/${slug}/layout`, {
+      const res = await fetch(layoutUrl, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           sections: choices.map((c) => ({ id: c.id, visible: c.visible })),
-          ...(staff ? { locked: isLocked } : {}),
+          // Only on the client's view: a lock on the agency's own is a no-op.
+          ...(editingClient ? { locked: isLocked } : {}),
           // Only sent when a row already exists — a conditional write against
           // nothing is reported as a conflict, which would be confusing on a
           // first save.
@@ -131,6 +184,7 @@ export function CustomiseSections({
         // Someone else wrote first. Show THEIR layout rather than silently
         // overwriting it, and let the user decide again from the real state.
         setChoices(json.layout?.sections ?? choices);
+        setBaseline(json.layout?.sections ?? baseline);
         setUpdatedAt(json.layout?.updatedAt ?? null);
         setError(
           `${json.error} Their version is now shown — change it again if you still want to.`,
@@ -143,6 +197,7 @@ export function CustomiseSections({
       }
 
       setChoices(json.layout.sections);
+      setBaseline(json.layout.sections);
       setUpdatedAt(json.layout.updatedAt);
       setOpen(false);
       router.refresh();
@@ -157,13 +212,15 @@ export function CustomiseSections({
     setBusy(true);
     setError(null);
     try {
-      const res = await fetch(`/api/c/${slug}/layout`, { method: "DELETE" });
+      const res = await fetch(layoutUrl, { method: "DELETE" });
       const json = await res.json().catch(() => ({}));
       if (!res.ok) {
         setError(json.error ?? "Could not reset");
         return;
       }
       setChoices(json.layout.sections);
+      setBaseline(json.layout.sections);
+      setIsLocked(Boolean(json.layout.locked));
       setUpdatedAt(json.layout.updatedAt);
       setOpen(false);
       router.refresh();
@@ -174,7 +231,10 @@ export function CustomiseSections({
     }
   }
 
-  const hidden = choices.filter((c) => !c.visible).length;
+  // The button describes the page behind it, which is always the caller's own
+  // view: counted from what the page rendered, not from the drawer, which may
+  // be showing the client's.
+  const hidden = initial.filter((c) => !c.visible).length;
 
   return (
     <>
@@ -197,7 +257,7 @@ export function CustomiseSections({
             className="tnum rounded-full px-1.5 text-[10px]"
             style={{ background: "var(--surface-2)", color: "var(--text-muted)" }}
           >
-            {choices.length - hidden}/{choices.length}
+            {initial.length - hidden}/{initial.length}
           </span>
         )}
       </button>
@@ -210,6 +270,49 @@ export function CustomiseSections({
         description="Choose what appears. Hiding a section never changes any number — it only stops it being drawn."
       >
         <div className="flex flex-col gap-3">
+          {staff && (
+            <div className="flex flex-col gap-1.5">
+              <div
+                role="radiogroup"
+                aria-label="Whose view to edit"
+                className="inline-flex w-fit rounded-[var(--radius-sm)] p-0.5"
+                style={{ background: "var(--surface-2)" }}
+              >
+                {(
+                  [
+                    ["staff", "Your view"],
+                    ["client", "Client's view"],
+                  ] as const
+                ).map(([value, label]) => {
+                  const active = audience === value;
+                  return (
+                    <button
+                      key={value}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      onClick={() => void switchTo(value)}
+                      disabled={busy}
+                      className="rounded-[var(--radius-xs)] px-3 py-1.5 text-[12.5px] font-medium transition-colors disabled:opacity-60"
+                      style={{
+                        background: active ? "var(--surface-1)" : "transparent",
+                        color: active ? "var(--text-primary)" : "var(--text-muted)",
+                        boxShadow: active ? "0 1px 2px rgba(0,0,0,0.08)" : "none",
+                      }}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
+              <p className="text-[11.5px]" style={{ color: "var(--text-muted)" }}>
+                {editingClient
+                  ? "What your client sees when they sign in. Your own view doesn't change."
+                  : "What you see on this page. Your client's view doesn't change."}
+              </p>
+            </div>
+          )}
+
           {readOnly && (
             <div
               className="flex items-start gap-2 rounded-[var(--radius-sm)] border p-3 text-xs"
@@ -314,7 +417,7 @@ export function CustomiseSections({
             ))}
           </ul>
 
-          {staff && (
+          {editingClient && (
             <label
               className="flex items-start gap-2 border-t pt-3 text-xs"
               style={{ borderColor: "var(--border)", color: "var(--text-secondary)" }}
@@ -329,8 +432,8 @@ export function CustomiseSections({
               <span>
                 Lock this layout
                 <span className="block" style={{ color: "var(--text-muted)" }}>
-                  The client can still see which sections exist, but cannot change
-                  them. Agency-only — a client cannot clear this for themselves.
+                  Your client can still see which sections exist, but can&rsquo;t change
+                  them. Agency-only — a client can&rsquo;t clear this for themselves.
                 </span>
               </span>
             </label>
@@ -366,6 +469,25 @@ export function CustomiseSections({
                 style={{ color: "var(--text-muted)" }}
               >
                 Reset to defaults
+              </button>
+            )}
+            {editingClient && (
+              /*
+               * The saved client layout, not the unsaved one in this drawer:
+               * a preview of choices nobody has saved would show a dashboard
+               * the client will never see.
+               */
+              <button
+                type="button"
+                onClick={() => {
+                  setOpen(false);
+                  router.push(previewHref(slug));
+                }}
+                disabled={busy}
+                className="text-[12px] underline underline-offset-2"
+                style={{ color: "var(--text-muted)" }}
+              >
+                Preview as client
               </button>
             )}
             {error && (

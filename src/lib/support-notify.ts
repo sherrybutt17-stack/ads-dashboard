@@ -8,6 +8,7 @@ import { headerSafe } from "@/lib/invite-email";
 import { isOperatorRole } from "@/lib/roles";
 import { isPlatformRoleName, platformAgencyScope, platformCan } from "@/lib/platform-roles";
 import { PRIORITY_LABEL, categoryLabel, type TicketPriority } from "@/lib/support-shared";
+import { PRODUCT_NAME } from "@/lib/brand";
 
 /**
  * Support emails: who hears about a ticket, and what they are told.
@@ -17,7 +18,7 @@ import { PRIORITY_LABEL, categoryLabel, type TicketPriority } from "@/lib/suppor
  *   - The platform team replies → the person who raised the ticket, from the
  *     agency's own sender (`sendForAgency`).
  *
- * The page promises "We email the Growth Guild team as soon as you send it";
+ * The page promises "We email the Verispend team as soon as you send it";
  * this module is what keeps that true.
  *
  * Called from the support routes inside `after()`, so the request never waits
@@ -275,7 +276,7 @@ function raiserEmail(e: TicketEvent): Rendered {
   return render({
     subject: agencySubject(e),
     heading: `Reply on ticket #${e.number}`,
-    lead: `The Growth Guild team replied to your ticket #${e.number}, "${e.subject}".`,
+    lead: `The ${PRODUCT_NAME} team replied to your ticket #${e.number}, "${e.subject}".`,
     facts: [],
     quoteLabel: "Their reply:",
     body: e.message.body,

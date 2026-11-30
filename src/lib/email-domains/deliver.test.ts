@@ -101,14 +101,14 @@ describe("which address", () => {
     expect(calls).toHaveLength(1);
     expect(calls[0].account).toBe("platform");
     expect(calls[0].body).toMatchObject({
-      from: "Acme Agency via Growth Guild <noreply@send.growthguild.agency>",
+      from: "Acme Agency via Verispend <noreply@send.growthguild.agency>",
       reply_to: "hello@acme.com",
       to: ["client@example.com"],
     });
     expect(d).toEqual({
       id: "msg_platform",
       via: "platform",
-      from: "Acme Agency via Growth Guild <noreply@send.growthguild.agency>",
+      from: "Acme Agency via Verispend <noreply@send.growthguild.agency>",
       fellBack: null,
     });
   });
@@ -149,7 +149,7 @@ describe("which address", () => {
     // Neither may stop a password reset.
     const d = await mod.sendForAgency("not-a-uuid", MSG);
     expect(d.via).toBe("platform");
-    expect(calls[0].body.from).toBe("Growth Guild <noreply@send.growthguild.agency>");
+    expect(calls[0].body.from).toBe("Verispend <noreply@send.growthguild.agency>");
   });
 
   it("passes the message through untouched when our sender is not configured", async () => {
@@ -222,7 +222,7 @@ describe("🔴 when the agency's domain refuses", () => {
 describe("senderFor", () => {
   it("describes our address under the agency's name when there is no domain", async () => {
     expect(await mod.senderFor(AGENCY)).toEqual({
-      from: "Acme Agency via Growth Guild <noreply@send.growthguild.agency>",
+      from: "Acme Agency via Verispend <noreply@send.growthguild.agency>",
       viaDomain: false,
       domain: null,
       domainStatus: null,

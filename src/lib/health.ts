@@ -1510,11 +1510,76 @@ function formatAgo(hours: number): string {
   return `${Math.floor(hours / 24)}d`;
 }
 
+/** The client-list badge: one level, and in a few words why when it isn't green. */
+export interface QuickHealth {
+  level: HealthLevel;
+  /**
+   * Short enough for a badge: "2 stages to map", "CRM quiet 4d". Null when
+   * green. Only the reasons at the worst level are given: "2 stages to map"
+   * beside a red badge would name the lesser problem and hide the real one.
+   */
+  reason: string | null;
+}
+
 /**
- * Cheap health for the client-list badge — one indexed count, no external API
+ * Cheap health for the client-list badge — indexed counts, no external API
  * calls. The full checklist (runHealthChecks) does the live verification.
  */
 export async function quickHealth(client: Client): Promise<HealthLevel> {
+  return (await quickHealthReport(client)).level;
+}
+
+/**
+ * The CRM-mapping rows of the checklist, reduced to one finding for the badge.
+ *
+ * 🔴 The same rules as `checkStageMapping` and `checkUnmappedStages` (pipeline
+ * mode) or `checkTagMapping` (tags mode). The badge said "Live" over a client
+ * whose Connections page said a stage needed mapping, because it never looked:
+ * the list and the client's own checklist disagreeing about the same facts is
+ * the one thing the badge must not do.
+ */
+async function crmMappingIssue(
+  client: Client,
+): Promise<{ level: "red" | "amber"; reason: string } | null> {
+  if (client.crmMappingMode === "tags") {
+    if (client.tagLeadEveryContact) return null;
+    const [row] = resultRows<{ tags: number }>(
+      await db.execute(sql`
+        SELECT COUNT(*)::int AS tags
+          FROM ${tagStageMappings}
+         WHERE ${tagStageMappings.clientId} = ${client.id}
+      `),
+    );
+    return Number(row?.tags ?? 0) === 0 ? { level: "amber", reason: "No lead tags mapped" } : null;
+  }
+
+  const required = sql.join(
+    REQUIRED_CANONICAL_STAGES.map((s) => sql`${s}`),
+    sql`, `,
+  );
+  const [row] = resultRows<{ total: number; discovered: number; required_mapped: number }>(
+    await db.execute(sql`
+      SELECT COUNT(*)::int AS total,
+             (COUNT(*) FILTER (WHERE discovered_from_webhook AND canonical_stage IS NULL))::int
+               AS discovered,
+             (COUNT(DISTINCT canonical_stage)
+                FILTER (WHERE canonical_stage::text IN (${required})))::int AS required_mapped
+        FROM ${pipelineStages}
+       WHERE ${pipelineStages.clientId} = ${client.id}
+    `),
+  );
+  if (Number(row?.total ?? 0) === 0) return { level: "red", reason: "Stages not mapped yet" };
+  // A required step with no stage bound, plus a stage GHL sent that nobody mapped.
+  const toMap =
+    REQUIRED_CANONICAL_STAGES.length -
+    Number(row?.required_mapped ?? 0) +
+    Number(row?.discovered ?? 0);
+  return toMap > 0
+    ? { level: "amber", reason: `${toMap} stage${toMap === 1 ? "" : "s"} to map` }
+    : null;
+}
+
+export async function quickHealthReport(client: Client): Promise<QuickHealth> {
   let ghlConnected =
     client.ghlAuthMethod === "oauth"
       ? Boolean(client.ghlLocationId)
@@ -1558,7 +1623,7 @@ export async function quickHealth(client: Client): Promise<HealthLevel> {
    * because that is what the checklist counts; Meta and Google keep `active`,
    * as theirs do.
    */
-  const accounts = await db.execute<{
+  const accountsQuery = db.execute<{
     platform: string;
     count: number;
     synced: Date | string | null;
@@ -1582,14 +1647,40 @@ export async function quickHealth(client: Client): Promise<HealthLevel> {
        WHERE ${tiktokAdAccounts.clientId} = ${client.id}
          AND ${tiktokAdAccounts.status} <> 'removed'
   `);
+  // Two statements, sent together: still one round trip's wait per client.
+  const [accounts, crm] = await Promise.all([accountsQuery, crmMappingIssue(client)]);
   const rows = accounts.rows ?? [];
   const on = (platform: string) => rows.find((r) => r.platform === platform);
   const count = (platform: string) => Number(on(platform)?.count ?? 0);
 
   const connectedAccounts = count("meta") + count("google") + count("tiktok");
 
-  if (!ghlConnected || connectedAccounts === 0) return "red";
-  if (!client.firstWebhookAt) return "red";
+  const red: string[] = [];
+  const amber: string[] = [];
+  if (!ghlConnected) red.push("CRM not connected");
+  if (connectedAccounts === 0) red.push("No ad account connected");
+  // The irreplaceable pipe: connected but never heard from is not a green state.
+  if (ghlConnected && !client.firstWebhookAt) red.push("No CRM events yet");
+  if (crm) (crm.level === "red" ? red : amber).push(crm.reason);
+
+  // The checklist's webhook row, same threshold: quiet is amber, not broken.
+  if (client.firstWebhookAt) {
+    const quietHours = client.lastWebhookAt
+      ? (Date.now() - new Date(client.lastWebhookAt).getTime()) / 3_600_000
+      : Infinity;
+    if (quietHours > WEBHOOK_QUIET_HOURS) {
+      amber.push(Number.isFinite(quietHours) ? `CRM quiet ${formatAgo(quietHours)}` : "CRM quiet");
+    }
+  }
+
+  const verdict = (): QuickHealth =>
+    red.length > 0
+      ? { level: "red", reason: red.slice(0, 2).join(" · ") }
+      : amber.length > 0
+        ? { level: "amber", reason: amber.slice(0, 2).join(" · ") }
+        : { level: "green", reason: null };
+
+  if (connectedAccounts === 0) return verdict();
 
   /*
    * 🔴 Stale by the WORST platform the client has, as `runHealthChecks` takes
@@ -1623,6 +1714,8 @@ export async function quickHealth(client: Client): Promise<HealthLevel> {
   }
   // Never empty: `connectedAccounts` above is the sum of these same counts.
   const staleHours = Math.max(...ages);
-  if (staleHours > 36) return "amber";
-  return "green";
+  if (staleHours > 36) {
+    amber.push(Number.isFinite(staleHours) ? `Ad data ${formatAgo(staleHours)} old` : "Ads not synced yet");
+  }
+  return verdict();
 }

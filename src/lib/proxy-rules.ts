@@ -64,6 +64,14 @@ const CLIENT_RESOURCES: Record<string, readonly string[]> = {
    * `board` itself.
    */
   board: ["GET", "PUT", "DELETE"],
+  /*
+   * Their own report, as a PDF. GET-only. The report page already showed
+   * clients a Download PDF button, and this path refused it: the report is the
+   * same document a share link shows anyone, so a PDF of it publishes nothing
+   * the client can't already see. Same terms as `board/pdf`, and the same
+   * render budget per client, which the handler enforces.
+   */
+  "report-pdf": ["GET"],
 };
 
 /**

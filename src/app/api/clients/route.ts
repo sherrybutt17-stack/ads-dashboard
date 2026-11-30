@@ -6,7 +6,7 @@ import {
   webhookUrlFor,
 } from "@/lib/clients";
 import { listAdAccounts } from "@/lib/meta/accounts";
-import { quickHealth } from "@/lib/health";
+import { quickHealthReport } from "@/lib/health";
 import { isValidTimeZone } from "@/lib/dates";
 import { getSessionUser, isAgencyOperator } from "@/lib/auth";
 import { ownAgencyDenied } from "@/lib/user-access";
@@ -59,7 +59,7 @@ export async function GET() {
         firstWebhookAt: c.firstWebhookAt,
         lastWebhookAt: c.lastWebhookAt,
         lastSyncedAt: c.lastSyncedAt,
-        health: await quickHealth(c),
+        ...(await quickHealthReport(c).then((h) => ({ health: h.level, healthReason: h.reason }))),
       };
     }),
   );

@@ -52,6 +52,7 @@ import type {
   VsSubscription,
 } from "./stripe";
 import { firstBillAfterTrial, formatDay, formatUsd, VERISPEND_PLAN_IDS, type VerispendPlanId } from "./verispend-shared";
+import { PRODUCT_NAME } from "@/lib/brand";
 
 /* ------------------------------------------------------------------ *
  * The table: every Stripe object Verispend billing uses
@@ -132,7 +133,7 @@ export const SETUP_METER = {
   valueKey: "value",
 } as const;
 
-export const SETUP_PORTAL = { headline: "Growth Guild billing" } as const;
+export const SETUP_PORTAL = { headline: `${PRODUCT_NAME} billing` } as const;
 
 /** The simulation's customers. Never a real address. */
 const SIMULATION_EMAIL = "billing-simulation@example.com";

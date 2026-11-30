@@ -6,6 +6,7 @@ import { roleLabel } from "@/lib/roles";
 import { ROLE_INFO, effectivePlatformRole, platformCan } from "@/lib/platform-roles";
 import { mayRunOwnAgency } from "@/lib/user-access";
 import { billingGateForSession, type BillingGate } from "@/lib/verispend/access";
+import { PRODUCT_NAME } from "@/lib/brand";
 
 /**
  * The frame plus the sidebar, for the agency-side pages.
@@ -53,7 +54,7 @@ export async function AgencyShell({
 }) {
   const staff = isAgencyOperator(session);
   const ownAgency = mayRunOwnAgency(session);
-  const name = brandName?.trim() || "Dashboard";
+  const name = brandName?.trim() || PRODUCT_NAME;
   const platformRole = effectivePlatformRole(session);
   const platform = isSuperadmin(session);
   // Agency logins only: the platform team's branch below never gets the item.
