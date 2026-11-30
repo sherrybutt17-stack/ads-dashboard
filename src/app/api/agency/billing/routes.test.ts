@@ -5,7 +5,6 @@ import { createTestDb, type TestDb } from "@/lib/metrics/__testdb__/harness";
 import { agencyBilling } from "@/db/schema";
 import { createFakeStripe, type FakeStripe } from "@/lib/verispend/__fake__/fake-stripe";
 import { __resetCatalogCacheForTests } from "@/lib/verispend/catalog";
-import { firstBillAfterTrial } from "@/lib/verispend/verispend-shared";
 
 /**
  * The three agency billing routes — trial, checkout, portal — end to end
@@ -192,7 +191,10 @@ describe("POST /api/agency/billing/trial", () => {
       "items[0][price]": seeded.priceIds.growth,
       "items[0][quantity]": "0",
       trial_end: String(trialEnd),
-      billing_cycle_anchor: String(firstBillAfterTrial(new Date(trialEnd * 1000)).getTime() / 1000),
+      "billing_cycle_anchor_config[day_of_month]": "1",
+      "billing_cycle_anchor_config[hour]": "0",
+      "billing_cycle_anchor_config[minute]": "0",
+      "billing_cycle_anchor_config[second]": "0",
       proration_behavior: "none",
       "trial_settings[end_behavior][missing_payment_method]": "pause",
       "billing_mode[type]": "flexible",

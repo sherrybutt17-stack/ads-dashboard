@@ -366,7 +366,7 @@ describe("--simulate (against the fake: proves the run itself, not Stripe's answ
     expect(byLabel.get("(b) Changing the client-account count to 0 is accepted")).toMatchObject({ ok: false });
     expect(text).toContain("Set MIN_BILLED_ACCOUNTS = 1.");
     expect(text).toContain("parameter_invalid_integer");
-    expect(text).not.toContain("quantity must be");
+    expect(text).toContain('Stripe said: "quantity must be ≥ 1"');
     expect(text).toContain("2 check(s) failed ✗");
     expect(fake.list("test_helpers.test_clock")).toEqual([]);
   });
@@ -511,11 +511,15 @@ describe("setupCallConfig", () => {
 });
 
 describe("describeSetupError", () => {
-  it("never repeats Stripe's message, which can echo request data", () => {
+  it("shows Stripe's explanation, so a refusal can be fixed, with any key in it blanked out", () => {
     const err = new StripeApiError(400, "invalid_request_error", "parameter_invalid", `Invalid value ${KEY} for lookup_key`);
     const text = describeSetupError(err);
-    expect(text).toBe("Stripe refused a request: invalid_request_error (parameter_invalid), HTTP 400.");
+    expect(text).toBe(
+      'Stripe refused a request: invalid_request_error (parameter_invalid), HTTP 400. Stripe said: "Invalid value [key hidden] for lookup_key"',
+    );
     expectNoKey(text);
+    const hook = describeSetupError(new StripeApiError(400, "invalid_request_error", undefined, "bad whsec_abcdef0123456789 here"));
+    expect(hook).not.toContain("whsec_abcdef");
   });
 
   it("explains a refused key, a missing permission and a network failure in plain words", () => {

@@ -30,7 +30,6 @@ import {
   MIN_BILLED_ACCOUNTS,
   TRIAL,
   clientAccountsLabel,
-  firstBillAfterTrial,
   firstOfNextMonthUtc,
   formatDay,
   formatUsd,
@@ -161,12 +160,21 @@ export async function createBuyNowCheckout(input: CheckoutInput): Promise<VsChec
 export function trialSubscriptionParams(input: TrialInput): StripeParams {
   const now = input.now ?? new Date();
   const trialEnd = Math.floor(unix(now) / 60) * 60 + TRIAL.days * DAY_SEC;
-  const anchor = firstBillAfterTrial(new Date(trialEnd * 1000));
   return {
     customer: input.customerId,
     items: [{ price: input.plan.priceId, quantity: Math.max(MIN_BILLED_ACCOUNTS, wholeCount(input.accounts)) }],
     trial_end: trialEnd,
-    billing_cycle_anchor: unix(anchor),
+    /*
+     * 🔴 The rule, not a date. Stripe refuses an explicit `billing_cycle_anchor`
+     * more than one billing period after the subscription is created, and the
+     * 1st after a trial started late in a month is further than that (Stripe's
+     * sandbox refused it, `--simulate` check (a), 30 Nov 2026). With the config,
+     * Stripe puts the first full bill on the 1st after the trial ends — "the date
+     * for the first full invoice always falls within one billing period from …
+     * the ending of a free trial" — and `proration_behavior=none` makes the days
+     * between the trial's end and that 1st free. Same rule as buy-now Checkout.
+     */
+    billing_cycle_anchor_config: { day_of_month: 1, hour: 0, minute: 0, second: 0 },
     proration_behavior: "none",
     trial_settings: { end_behavior: { missing_payment_method: "pause" } },
     billing_mode: { type: "flexible" },

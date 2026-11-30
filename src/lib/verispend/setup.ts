@@ -10,8 +10,8 @@
  * the webhook endpoint), so a second `--yes` changes nothing. A dry run (no
  * `--yes`) sends GETs only.
  *
- * Never printed: the API key, Stripe's error messages (they can echo request
- * data — only the error type and code are shown), or anything else from .env.
+ * Never printed: the API key, or anything else from .env. A refused request
+ * shows Stripe's own explanation, which names the parameter and never the key.
  * The webhook signing secret is printed ONCE, when the endpoint is created.
  *
  * No database and no "server-only": this runs under tsx.
@@ -51,7 +51,7 @@ import type {
   VsProduct,
   VsSubscription,
 } from "./stripe";
-import { formatDay, formatUsd, VERISPEND_PLAN_IDS, type VerispendPlanId } from "./verispend-shared";
+import { firstBillAfterTrial, formatDay, formatUsd, VERISPEND_PLAN_IDS, type VerispendPlanId } from "./verispend-shared";
 
 /* ------------------------------------------------------------------ *
  * The table: every Stripe object Verispend billing uses
@@ -277,14 +277,24 @@ export function setupCallConfig(key: string, apiBase?: string | null): { cfg: St
   return { cfg: { key }, ignoredApiBase: true };
 }
 
-/** A one-line, safe description of a failure: never Stripe's message (it can echo request data). */
+/**
+ * A one-line description of a failure. For a refused request it includes
+ * Stripe's own explanation (shortened): it names the parameter at fault, which
+ * is what a person needs to fix it, and Stripe never puts the key in it.
+ */
 export function describeSetupError(err: unknown): string {
   if (err instanceof StripeApiError) {
     if (err.status === 401) return "Stripe refused the key (HTTP 401). Check the key in ads-dashboard/.env.";
     if (err.status === 403) {
       return `Stripe says this key may not do that (HTTP 403${err.code ? `, ${err.code}` : ""}). A restricted key needs more permissions for the setup.`;
     }
-    return `Stripe refused a request: ${err.type ?? "error"}${err.code ? ` (${err.code})` : ""}, HTTP ${err.status}.`;
+    const clean = (err.message ?? "")
+      .replace(/\b(sk|rk|pk)_(test|live)_[A-Za-z0-9_]+/g, "[key hidden]")
+      .replace(/\bwhsec_[A-Za-z0-9_]+/g, "[secret hidden]")
+      .replace(/\s+/g, " ")
+      .slice(0, 300);
+    const said = clean ? ` Stripe said: "${clean}"` : "";
+    return `Stripe refused a request: ${err.type ?? "error"}${err.code ? ` (${err.code})` : ""}, HTTP ${err.status}.${said}`;
   }
   if (err instanceof CatalogError || err instanceof SetupStop) return err.message;
   if (err instanceof Error && ["TypeError", "TimeoutError", "AbortError"].includes(err.name)) {
@@ -1064,7 +1074,8 @@ async function simulate(
       ...trialSubscriptionParams({ agencyId: "simulation", customerId: customer.id, plan, accounts: 0, now: new Date(t0 * 1000) }),
       metadata: SIM_META,
     };
-    const anchor = Number(trial.billing_cycle_anchor);
+    // The first full bill Stripe should put on the trial: the 1st after it ends.
+    const anchor = Math.floor(firstBillAfterTrial(new Date(Number(trial.trial_end) * 1000)).getTime() / 1000);
     const trialLabel = "(a) A free trial started on the 28th, with the first bill more than a month later, is accepted";
     let sub: VsSubscription | null = null;
     try {

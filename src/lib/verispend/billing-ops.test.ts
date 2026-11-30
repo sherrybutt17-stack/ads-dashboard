@@ -26,7 +26,7 @@ import {
 import { __resetCatalogCacheForTests, loadCatalog } from "./catalog";
 import { VERISPEND_ENV, VerispendNotConfigured } from "./config";
 import type { VsInvoice, VsSubscription } from "./stripe";
-import type { PlanOffer } from "./verispend-shared";
+import { firstBillAfterTrial, type PlanOffer } from "./verispend-shared";
 
 /* Names Verispend must never send, built so the Verispend source scan never finds them here. */
 const REFLEXION_KEY_VAR = ["STRIPE", "SECRET", "KEY"].join("_");
@@ -148,7 +148,10 @@ describe("trialSubscriptionParams", () => {
       ["items[0][price]", "price_growth"],
       ["items[0][quantity]", "0"],
       ["trial_end", String(unix("2026-12-14T15:00:00Z"))],
-      ["billing_cycle_anchor", String(unix("2027-01-01T00:00:00Z"))],
+      ["billing_cycle_anchor_config[day_of_month]", "1"],
+      ["billing_cycle_anchor_config[hour]", "0"],
+      ["billing_cycle_anchor_config[minute]", "0"],
+      ["billing_cycle_anchor_config[second]", "0"],
       ["proration_behavior", "none"],
       ["trial_settings[end_behavior][missing_payment_method]", "pause"],
       ["billing_mode[type]", "flexible"],
@@ -164,15 +167,23 @@ describe("trialSubscriptionParams", () => {
     expect(a.trial_end).toBe(unix("2026-12-14T15:07:00Z"));
   });
 
-  it("anchors a sign-up on the 1st to the 1st of next month", () => {
-    const p = trialSubscriptionParams({ ...input, now: new Date("2026-11-01T09:00:00Z") });
-    expect(p.billing_cycle_anchor).toBe(unix("2026-12-01T00:00:00Z"));
+  it("🔴 never sends a fixed anchor date: Stripe refuses one more than a month out (sandbox, 30 Nov 2026)", () => {
+    for (const day of ["2026-11-01T09:00:00Z", "2026-11-17T09:00:00Z", "2026-11-30T15:00:00Z", "2026-12-28T00:00:00Z"]) {
+      const p = trialSubscriptionParams({ ...input, now: new Date(day) });
+      expect(p.billing_cycle_anchor).toBeUndefined();
+      expect(p.billing_cycle_anchor_config).toEqual({ day_of_month: 1, hour: 0, minute: 0, second: 0 });
+    }
   });
 
-  it("anchors a sign-up on the 17th past the month its trial ends in", () => {
+  it("a sign-up on the 1st has its first bill on the 1st of next month", () => {
+    const p = trialSubscriptionParams({ ...input, now: new Date("2026-11-01T09:00:00Z") });
+    expect(firstBillAfterTrial(new Date(Number(p.trial_end) * 1000)).getTime()).toBe(unix("2026-12-01T00:00:00Z") * 1000);
+  });
+
+  it("a sign-up on the 17th has its first bill on the 1st after the month its trial ends in", () => {
     const p = trialSubscriptionParams({ ...input, now: new Date("2026-11-17T09:00:00Z") });
     expect(p.trial_end).toBe(unix("2026-12-01T09:00:00Z"));
-    expect(p.billing_cycle_anchor).toBe(unix("2027-01-01T00:00:00Z"));
+    expect(firstBillAfterTrial(new Date(Number(p.trial_end) * 1000)).getTime()).toBe(unix("2027-01-01T00:00:00Z") * 1000);
   });
 
   it("bills for the real count when there are client accounts, and never a negative or fractional one", () => {
@@ -621,6 +632,25 @@ describe("against the fake Stripe: Stripe accepts exactly what the app sends", (
     const [first] = await listInvoices(customer.id);
     expect(first).toMatchObject({ total: 6000, status: "paid" });
     expect(invoiceDescription(first, catalog.setupFee!.productId)).toBe("5 client accounts × $12 · agency setup $1,500 waived");
+  });
+
+  it("🔴 a trial started on the 28th is accepted, with its first bill on the 1st after the trial ends", async () => {
+    const late = createFakeStripe({ now: Math.floor(Date.parse("2026-12-28T10:00:00Z") / 1000) });
+    late.seedCatalog();
+    vi.stubGlobal("fetch", late.fetch);
+    __resetCatalogCacheForTests();
+    const catalog = await loadCatalog({ fresh: true });
+    const customer = await createCustomer({ agencyId: "a-3", agencyName: "Late Co", email: null });
+    const sub = await createTrialSubscription({
+      agencyId: "a-3",
+      customerId: customer.id,
+      plan: catalog.plans.growth,
+      accounts: 0,
+      now: new Date(late.now() * 1000),
+    });
+    expect(sub.status).toBe("trialing");
+    expect(sub.trial_end).toBe(Date.parse("2027-01-11T10:00:00Z") / 1000);
+    expect(sub.billing_cycle_anchor).toBe(Date.parse("2027-02-01T00:00:00Z") / 1000);
   });
 
   it("trial: no card → paused at the end → card added → resumed on the same anchor", async () => {

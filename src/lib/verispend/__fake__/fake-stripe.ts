@@ -931,11 +931,23 @@ export class FakeStripe {
       throw invalid("Use billing_cycle_anchor or billing_cycle_anchor_config, not both.", "billing_cycle_anchor");
     }
     const now = this.timeFor(customer.id);
+    const trialEndParam = p.trial_end === undefined ? null : num(p.trial_end);
+    const explicitAnchor = p.billing_cycle_anchor !== undefined ? num(p.billing_cycle_anchor) : null;
+    // As Stripe's sandbox answered (30 Nov 2026): an explicit anchor may be at
+    // most one billing period after the subscription starts.
+    if (explicitAnchor !== null && explicitAnchor > addMonthsUtc(now, 1)) {
+      throw invalid(
+        "billing_cycle_anchor cannot be later than one billing period after the subscription starts.",
+        "billing_cycle_anchor",
+      );
+    }
+    // Like Stripe: with a trial, the config's first full bill is the first
+    // matching moment after the trial ends, not after now.
     const anchor =
-      p.billing_cycle_anchor !== undefined
-        ? num(p.billing_cycle_anchor)
+      explicitAnchor !== null
+        ? explicitAnchor
         : p.billing_cycle_anchor_config
-          ? anchorFromConfig(now, p.billing_cycle_anchor_config)
+          ? anchorFromConfig(trialEndParam !== null && trialEndParam > now ? trialEndParam : now, p.billing_cycle_anchor_config)
           : null;
     const sub = this.newSubscription({
       customerId: customer.id,
