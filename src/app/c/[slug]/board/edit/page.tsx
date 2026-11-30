@@ -88,7 +88,7 @@ export default async function EditBoardPage({
 
   return (
     <div
-      className="flex min-h-full flex-1 flex-col gap-3 lg:flex-row lg:gap-5 lg:p-5"
+      className="flex min-h-full flex-1 flex-col lg:flex-row"
       style={accentVars}
     >
       <ClientSideNav

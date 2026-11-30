@@ -103,7 +103,12 @@ export async function DatasetDocument({
   } as CSSProperties;
 
   return (
-    <div style={accentVars}>
+    /*
+     * `paper`, as the report wears it: the PDF renderer prints, which is light
+     * already, but a renderer that draws screen CSS must not get the app's
+     * dark default.
+     */
+    <div className="paper flex-1" style={{ ...accentVars, background: "var(--surface-page)" }}>
       <main
         className="mx-auto flex flex-col gap-5 px-6 py-8"
         style={{ maxWidth: PAGE_WIDTH }}
@@ -119,11 +124,7 @@ export async function DatasetDocument({
           ) : (
             <div
               aria-hidden="true"
-              className="flex h-12 w-12 shrink-0 items-center justify-center rounded-[var(--radius)] text-[19px] font-bold text-white"
-              style={{
-                background:
-                  "linear-gradient(135deg, var(--accent) 0%, color-mix(in srgb, var(--accent) 50%, #0d1b30) 100%)",
-              }}
+              className="flex h-12 w-12 shrink-0 items-center justify-center rounded-[var(--radius)] text-[19px] font-bold accent-fill"
             >
               {brandName.trim().charAt(0).toUpperCase() || "•"}
             </div>

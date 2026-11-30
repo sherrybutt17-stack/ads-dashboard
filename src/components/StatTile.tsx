@@ -210,7 +210,7 @@ export function StatTile({
       }${className ? ` ${className}` : ""}`}
     >
       <span
-        className={`flex items-center gap-1 text-[10.5px] font-semibold tracking-[0.08em] uppercase${
+        className={`font-data flex items-center gap-1 text-[11px] font-medium tracking-[0.12em] uppercase${
           emphasis ? " accent-text" : ""
         }`}
         style={emphasis ? undefined : { color: "var(--text-muted)" }}
@@ -224,7 +224,7 @@ export function StatTile({
       {/* Value owns its own line — never truncated by the sparkline. */}
       <div
         className={`num-display leading-none font-semibold whitespace-nowrap ${
-          compact ? "text-[27px]" : "text-[27px] sm:text-[33px]"
+          compact ? "text-[24px]" : "text-[24px] sm:text-[28px]"
         }`}
         style={{ color: "var(--text-primary)" }}
       >

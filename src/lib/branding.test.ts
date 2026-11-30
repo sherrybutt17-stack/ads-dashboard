@@ -9,8 +9,8 @@ import {
   parseHex,
   SURFACE_DARK,
   SURFACE_LIGHT,
+  HOUSE_ACCENT,
 } from "./branding";
-import { accentForClient } from "./accent";
 
 describe("parsing", () => {
   it("accepts the forms a brand guideline actually uses", () => {
@@ -107,10 +107,11 @@ describe("normalizeBrandColor — the both-surfaces band", () => {
 });
 
 describe("accentFor", () => {
-  it("is pixel-identical to today when nothing is configured", () => {
-    // Shipping branding must change nothing for a client who has not set one.
+  it("is the house blue when nothing is configured", () => {
+    // Verispend wears one accent; it follows the theme because it is a reference.
     const id = "11111111-1111-1111-1111-111111111111";
-    expect(accentFor(id, NO_BRANDING)).toEqual(accentForClient(id));
+    expect(accentFor(id, NO_BRANDING)).toEqual(HOUSE_ACCENT);
+    expect(HOUSE_ACCENT.color).toBe("var(--violet-500)");
   });
 
   it("uses the brand colour once set", () => {
@@ -126,13 +127,11 @@ describe("accentFor", () => {
       brandColor: "#2aa9b8",
       appliesToDashboard: false,
     });
-    expect(a).toEqual(accentForClient(id));
+    expect(a).toEqual(HOUSE_ACCENT);
   });
 
   it("falls back rather than emitting an unusable value for a bad stored colour", () => {
     const id = "abc";
-    expect(accentFor(id, { ...NO_BRANDING, brandColor: "chartreuse" })).toEqual(
-      accentForClient(id),
-    );
+    expect(accentFor(id, { ...NO_BRANDING, brandColor: "chartreuse" })).toEqual(HOUSE_ACCENT);
   });
 });

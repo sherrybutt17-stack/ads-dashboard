@@ -742,7 +742,7 @@ function MintedLink({
         style={{
           background: "var(--surface-1)",
           color: "var(--text-primary)",
-          fontFamily: "var(--font-geist-mono), monospace",
+          fontFamily: "var(--font-jetbrains), ui-monospace, monospace",
         }}
       >
         {url}

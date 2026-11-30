@@ -207,8 +207,8 @@ export function ClientBrandingForm({
               <img
                 src={`/api/c/${slug}/branding/logo?v=${logoVersion}`}
                 alt="Your current logo"
-                className="h-9 w-auto max-w-[180px] rounded-[var(--radius-sm)] border object-contain px-2 py-1"
-                style={{ borderColor: "var(--border)", background: "var(--surface-2)" }}
+                /* On the white plate the header and every report show it on. */
+                className="logo-plate h-10 w-auto max-w-[180px] object-contain"
               />
             )}
             {/* The real input, hidden but focusable — see `.file-button`. */}

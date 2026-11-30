@@ -341,7 +341,8 @@ function PlanTile({ plan, selected, onSelect }: { plan: PlanOffer; selected: boo
         >
           {formatUsd(plan.unitAmount)}
         </span>
-        <span className="text-[13px]" style={{ color: "var(--text-muted)" }}>
+        {/* Muted ink falls under 4.5:1 on the selected tile's wash in dark (4.27:1). */}
+        <span className="text-[13px]" style={{ color: selected ? "var(--text-secondary)" : "var(--text-muted)" }}>
           / client account
         </span>
       </span>

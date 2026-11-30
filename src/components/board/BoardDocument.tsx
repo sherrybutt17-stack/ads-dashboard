@@ -245,11 +245,7 @@ function SheetHeader({
       ) : (
         <div
           aria-hidden="true"
-          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[var(--radius)] text-[16px] font-bold text-white"
-          style={{
-            background:
-              "linear-gradient(135deg, var(--accent) 0%, color-mix(in srgb, var(--accent) 50%, #0d1b30) 100%)",
-          }}
+          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[var(--radius)] text-[16px] font-bold accent-fill"
         >
           {brandName.trim().charAt(0).toUpperCase() || "•"}
         </div>

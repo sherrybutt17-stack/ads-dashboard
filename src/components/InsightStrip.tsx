@@ -64,7 +64,7 @@ export function InsightStrip({ insights }: { insights: Insight[] }) {
 
   return (
     <section
-      className="panel-notched mt-[42px] flex flex-wrap items-center gap-x-5 gap-y-2.5 px-5 py-4"
+      className="panel-notched mt-[34px] flex flex-wrap items-center gap-x-5 gap-y-2.5 px-5 py-4"
       aria-label="What changed this period"
     >
       {/*

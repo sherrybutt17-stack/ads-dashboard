@@ -32,9 +32,8 @@ const SRC = join(__dirname, "..", "..");
  */
 const EXEMPT: Record<string, string> = {
   "app/page.tsx:No clients yet":
-    "Sits inside `card-hero`, a dark hero card whose copy is deliberately " +
-    "white-on-dark. Section ink is tuned against --surface-1 and --surface-2, " +
-    "so a light-theme value here would be dark ink on a dark ground.",
+    "Sits inside `card-hero`, the empty-state callout on the client list, " +
+    "which is not a dashboard section and so has no section to read.",
 };
 
 function walk(dir: string, out: string[] = []): string[] {
@@ -198,7 +197,32 @@ describe("section hues", () => {
         "list rather than each section — that flattens the entrance stagger",
     ).toBe(true);
     expect(map).toMatch(/key=\{s\.id\}/);
-    expect(map).toMatch(/"--section-band":\s*`var\(--series-\$\{s\.hue\}\)`/);
-    expect(map).toMatch(/"--section-ink":\s*`var\(--series-\$\{s\.hue\}-ink\)`/);
+  });
+
+  it("🔴 paints no section colour: the Verispend design sets headings in ink", () => {
+    /*
+     * Dec 2026: the per-section hue (a coloured rule, heading and wash) was
+     * removed to match the design, where every section heading is ink. The
+     * wrapper stays for the entrance stagger; it must not start carrying a hue
+     * again by accident, because nothing else would notice.
+     */
+    const map = renderMap();
+    expect(map).not.toMatch(/"--section-band"/);
+    expect(map).not.toMatch(/"--section-ink"/);
+    expect(map).not.toMatch(/"--section-tint"/);
+    // The mark is what draws the rule AND takes its 11px before the heading.
+    // Matched on the attribute: the comment above the wrapper names the class.
+    expect(map).not.toMatch(/className="[^"]*\bsection-band-mark\b/);
+  });
+
+  it("draws the heading rule only where a wrapper opts in with `-mark`", () => {
+    /*
+     * The pseudo-element takes 11px of the line even when it paints nothing,
+     * so keyed on the bare band it pushed every dashboard heading out of line
+     * with its card, and drew a bar in forced-colors mode.
+     */
+    const css = readFileSync(join(SRC, "app", "globals.css"), "utf8");
+    expect(css).not.toMatch(/\.section-band h2::before/);
+    expect(css).toMatch(/\.section-band-mark h2::before/);
   });
 });

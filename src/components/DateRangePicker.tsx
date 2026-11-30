@@ -141,9 +141,9 @@ export function DateRangePicker({ currentLabel }: { currentLabel: string }) {
         {pending ? "Updating figures for the new date range" : ""}
       </span>
       <div
-        className="flex items-center gap-0.5 rounded-[var(--radius)] p-0.5"
+        className="flex items-center gap-0.5 rounded-[var(--radius)] p-[3px]"
         style={{
-          background: "var(--surface-2)",
+          background: "var(--surface-1)",
           border: "1px solid var(--border)",
         }}
         role="group"
@@ -156,7 +156,7 @@ export function DateRangePicker({ currentLabel }: { currentLabel: string }) {
               key={p.id}
               onClick={() => selectPreset(p.days, p.id)}
               aria-pressed={active}
-              className={`tnum rounded-[var(--radius-xs)] px-2.5 py-1.5 text-[12.5px] font-semibold transition-colors${
+              className={`tnum rounded-[var(--radius-xs)] px-2.5 py-1.5 text-[12px] font-medium transition-colors${
                 active ? " accent-fill" : ""
               }`}
               style={
@@ -185,7 +185,7 @@ export function DateRangePicker({ currentLabel }: { currentLabel: string }) {
             aria-pressed={activeId === "custom"}
             aria-expanded={open}
             aria-haspopup="dialog"
-            className={`flex items-center gap-1 rounded-[var(--radius-xs)] px-2.5 py-1.5 text-[12.5px] font-semibold transition-colors${
+            className={`tnum flex items-center gap-1 rounded-[var(--radius-xs)] px-2.5 py-1.5 text-[12px] font-medium transition-colors${
               activeId === "custom" ? " accent-fill" : ""
             }`}
             style={

@@ -5,7 +5,8 @@ import { join } from "node:path";
 /*
  * 🔴 A gradient that carries white text must hold white at EVERY stop.
  *
- * Both violet gradients shipped failing this and neither looked wrong:
+ * Verispend removed the gradients; this file now guards that they stay gone
+ * from the tokens, and that no rule re-spells one under white ink. History:
  *
  *  - --g-primary's light stop was #7a6cf6 (white 3.96:1). Because it is the
  *    top-left corner of a 135deg sweep, the easy argument is "no glyph reaches
@@ -22,10 +23,7 @@ import { join } from "node:path";
  */
 
 const CSS = readFileSync(join(process.cwd(), "src", "app", "globals.css"), "utf8");
-const AUTH = readFileSync(
-  join(process.cwd(), "src", "components", "AuthShell.tsx"),
-  "utf8",
-);
+
 
 type Rgb = { r: number; g: number; b: number };
 const parse = (hex: string): Rgb => ({
@@ -46,46 +44,23 @@ function contrast(a: Rgb, b: Rgb): number {
   const y = luminance(b);
   return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
 }
-/** White laid over a colour at alpha `a` — the decorative lights on the panel. */
-const whiteOver = (bg: Rgb, a: number): Rgb => ({
-  r: 255 * a + bg.r * (1 - a),
-  g: 255 * a + bg.g * (1 - a),
-  b: 255 * a + bg.b * (1 - a),
-});
-
-/** The stops of one gradient token, as declared. */
-function stops(token: string): Rgb[] {
-  const m = CSS.match(new RegExp(`${token}:\\s*linear-gradient\\(([^;]*)\\);`));
-  expect(m, `globals.css no longer declares ${token} as a linear-gradient`).toBeTruthy();
-  const hexes = [...m![1].matchAll(/#[0-9a-fA-F]{6}/g)].map((h) => h[0]);
-  expect(hexes.length, `${token} parsed no stops`).toBeGreaterThanOrEqual(2);
-  return hexes.map(parse);
-}
-
-/** Every decorative white overlay the auth panel paints over --g-hero. */
-function panelOverlays(): number[] {
-  const found = [...AUTH.matchAll(/background:\s*"rgba\(255,\s*255,\s*255,\s*([\d.]+)\)"/g)].map(
-    (m) => Number(m[1]),
-  );
-  expect(found.length, "AuthShell no longer paints white overlays").toBeGreaterThan(0);
-  return found;
-}
-
 const FLOOR = 4.5;
 
 describe("white ink on gradient tokens", () => {
-  for (const token of ["--g-primary", "--g-hero"]) {
-    it(`🔴 white clears ${FLOOR}:1 on every stop of ${token}`, () => {
-      const bad = stops(token)
-        .map((s) => ({ s, r: contrast(WHITE, s) }))
-        .filter((x) => x.r < FLOOR)
-        .map(
-          (x) =>
-            `rgb(${Math.round(x.s.r)},${Math.round(x.s.g)},${Math.round(x.s.b)}) = ${x.r.toFixed(2)}:1`,
-        );
-      expect(bad, `${token} has stops white cannot sit on:\n  ${bad.join("\n  ")}`).toEqual([]);
-    });
-  }
+  /*
+   * Verispend (Dec 2026) has no gradients: --g-primary and --g-hero are flat
+   * fills now, references to the accent and the recessed surface. What used to
+   * be measured per stop is measured where the ink is: the primary fill carries
+   * --accent-ink, and status-contrast.test.ts holds that pair in both themes.
+   */
+  it("🔴 --g-primary and --g-hero are flat fills, not gradients", () => {
+    const root = CSS.slice(CSS.indexOf(":root {"), CSS.indexOf("\n}\n", CSS.indexOf(":root {")));
+    for (const token of ["--g-primary", "--g-hero"]) {
+      const m = root.match(new RegExp(`${token}:\\s*([^;]+);`));
+      expect(m, `${token} is no longer declared on :root`).not.toBeNull();
+      expect(m![1], `${token} turned back into a gradient`).not.toMatch(/gradient\(/);
+    }
+  });
 
   /*
    * The two tokens above are guarded because they are the two that exist today.
@@ -123,18 +98,5 @@ describe("white ink on gradient tokens", () => {
     ).toEqual([]);
   });
 
-  it("🔴 --g-hero still clears under the auth panel's own decoration", () => {
-    // The panel is not just the gradient: two blurred white lights sit over it,
-    // and the strongest of them is what drags the ground. Checking the bare
-    // stops alone passed this panel at 4.87:1 while the composite was 3.36:1.
-    const strongest = Math.max(...panelOverlays());
-    const bad = stops("--g-hero")
-      .map((s) => ({ s, r: contrast(WHITE, whiteOver(s, strongest)) }))
-      .filter((x) => x.r < FLOOR)
-      .map((x) => `stop under ${strongest} white = ${x.r.toFixed(2)}:1`);
-    expect(
-      bad,
-      `--g-hero fails once AuthShell's own ${strongest}-alpha light is over it:\n  ${bad.join("\n  ")}`,
-    ).toEqual([]);
-  });
+
 });

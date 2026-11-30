@@ -30,7 +30,7 @@ export function PageTitle({
     <div className="mb-6 flex flex-wrap items-end justify-between gap-3">
       <div className="min-w-0">
         <h1
-          className="text-[26px] leading-tight font-semibold tracking-[-0.02em] sm:text-[30px]"
+          className="text-[24px] leading-[30px] font-bold tracking-[-0.02em] sm:text-[28px] sm:leading-[34px]"
           style={{ color: "var(--text-primary)" }}
         >
           {title}

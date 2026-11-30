@@ -1,184 +1,113 @@
 @import "tailwindcss";
 
 /*
- * Design tokens — the premium light language.
+ * Design tokens: the Verispend system.
  *
- * ── What changed, and why it is a token swap rather than a rewrite ─────
+ * Source: the boss's design canvas (ds/verispend/tokens.json), "dark brochure,
+ * exact values", with its proposed light theme. Both themes ship: dark-first
+ * agency and team pages in the design, light by the reader's choice or system
+ * setting, and documents (.paper, print) always light.
  *
- * The app was bold dark-first: a near-black canvas with one blue accent. The
- * agreed direction is the opposite — a soft monochrome grey canvas, a rounded
- * app frame floating on it, white outlined cards, and electric violet as the
- * single accent. Every screen was already styled through these properties, so
- * changing the values here moves the whole app at once; the component layer
- * below only gains the NEW pieces the language needs (the frame, the pill rail,
- * the segmented nav, the notched dark panel).
+ * Every screen is styled through these properties, so this block moves the
+ * whole app. The token NAMES predate Verispend and were kept on purpose (about
+ * 3,000 call sites read them): --violet-* now carries the blue accent, --lime-*
+ * the primary action, --tint-* the flat KPI card, --g-* flat fills.
  *
- * ── What did NOT change, deliberately ─────────────────────────────────
- *
- * `--series-*`, `--seq-*`, `--status-*` and `--delta-*` keep their validated
- * values and their meanings. They were measured with the data-viz validator for
- * colourblind separation, chroma, lightness band and contrast on BOTH grounds,
- * and `status-contrast.test.ts` recomputes them against the surfaces below on
- * every run. The new surfaces are lighter than the old light ones, so the floor
- * was rechecked: the tightest pair is --status-good on --surface-page at
- * 4.54:1, which clears AA with almost nothing to spare. Do not darken
- * --surface-page further without re-running that test.
- *
- * ── The one place the brief was not followed literally ────────────────
- *
- * The brief gives #A1A1AD for muted text. On these surfaces it measures
- * 2.1–2.6:1, and --text-muted is the colour of roughly 117 labels, footnotes
- * and axis ticks across the app — the exact defect the previous palette was
- * darkened to fix. So the brief's greys are shifted one step: its secondary
- * (#6B6B78) becomes muted, secondary darkens to #5C5C68, and #A1A1AD survives
- * as --text-faint for placeholder glyphs and disabled affordances, which are
- * never load-bearing text.
+ * Measured, not assumed: status-contrast, series-ink, tint-ink, accent-text,
+ * client-card-tint and the other stylesheet tests recompute every pair on
+ * every run. Chart marks were checked with the dataviz validator in both modes.
  *
  * Dark is a straight variable swap, declared under two scopes: the media query
  * covers the OS setting, the [data-theme] scope covers the in-app toggle, and
- * the toggle must win in both directions. Keep the two dark blocks identical.
+ * the toggle must win in both directions. Keep the two dark blocks identical
+ * (they are generated from one table).
  */
 
 :root {
   color-scheme: light;
 
-  /* Surfaces — page canvas, the frame that floats on it, cards, muted fills. */
-  --surface-page: #e9e9ee;
-  --surface-app: #f5f5f9;
-  --surface-1: #ffffff;
-  --surface-2: #efeff2;
-  --surface-raised: #ffffff;
-  /* Flat white. The old top-lit gradient belonged to the dark language; here
-     the card is defined by its hairline and its radius, not by a sheen. */
-  --card-bg: #ffffff;
+  /* Surfaces. bg, bg-deep (sidebar, recessed notes), surface (cards), surface-raised (tiles, inputs, hover rows). */
+  --surface-page: #F5F7FB;
+  --surface-app: #F5F7FB;
+  --surface-deep: #EBEEF4;
+  --surface-1: #FFFFFF;
+  --surface-2: #EEF1F6;
+  --surface-raised: #FFFFFF;
+  --card-bg: #FFFFFF;
 
-  /* Ink — see the note above on why muted is not the brief's #A1A1AD. */
-  --text-primary: #16161d;
-  --text-secondary: #5c5c68;
-  /*
-   * Was #6b6b78, which clears AA on a card (5.25:1 on --surface-1) but not on
-   * the page ground it also sits on: 4.34:1 on --surface-page, and only 4.58:1
-   * on --surface-2. The report route puts twelve runs of muted copy straight on
-   * the page ground, so the common case was the failing one. #666673 clears
-   * every surface — 4.67 page / 4.93 surface-2 / 5.66 surface-1 — and is the
-   * smallest step that does, which keeps the most daylight between muted and
-   * --text-secondary (#5c5c68) so the two still read as different ranks.
-   * Both dark scopes already cleared (worst 4.75:1) and are left alone.
-   */
-  --text-muted: #666673;
-  --text-faint: #a1a1ad;
+  /* The sidebar's hover and current-page fills. In light the design's raised surface is almost the sidebar's own colour (1.02:1), so the current page takes the card white there, with a hairline edge in both themes. */
+  --nav-hover: #F5F7FB;
+  --nav-active: #FFFFFF;
 
-  /* Lines */
-  --border: #e6e6ee;
-  --border-strong: #d8d8e2;
-  --gridline: #eeeef3;
-  --baseline: #d8d8e2;
+  /* Ink. ink, ink-body and ink-muted from the design; every one clears 4.5:1 on page, surface-1 and surface-2 in its theme (status-contrast.test.ts). Faint is for placeholders and disabled glyphs only, never load-bearing text. */
+  --text-primary: #0E1117;
+  --text-secondary: #3D4555;
+  --text-muted: #5B6474;
+  --text-faint: #8B93A3;
 
-  /* Brand — violet is the only accent, and it earns its brightness by being
-     the single one. --violet-500 on white is 5.62:1, so white type sits on it
-     safely; the old --accent cleared only 4.42:1 and carried a warning. */
-  --violet-100: #eceafe;
-  --violet-400: #7a6cf6;
-  --violet-500: #5b4cf0;
-  --violet-600: #4a3bd8;
+  /* Lines. border is decorative (cards, dividers); border-control is the edge of a control and clears 3:1 on surface-1 and surface-2. */
+  --border: #DDE2EA;
+  --border-strong: #C5CCD8;
+  --border-control: #7C8598;
+  --gridline: #E8ECF2;
+  --baseline: #C5CCD8;
 
-  /*
-   * Lime — the house action colour.
-   *
-   * 🔴 A FILL, and never type. Lime is a light hue, so the arrangement that
-   * makes it work is the only one it works in: #bef264 carrying near-black
-   * ink measures 13.78:1, while the same lime AS text on white is 1.31:1 and
-   * as a focus ring on the page ground 1.08:1 — both invisible. So there is
-   * no "--lime-ink" in the sense `--series-N-ink` is one. `--lime-on` is the
-   * ink that sits ON the fill; it is not a lime you may set type in, and
-   * `lime-fill.test.ts` fails the build if one appears as a `color:`.
-   *
-   * Held IDENTICAL in both themes on purpose, which is why it is declared
-   * here rather than swapped below. It is the house's action colour the way
-   * a logo is a fixed colour — a lime that shifted with the theme would make
-   * the same button read as two different brands. The theme moves the ground
-   * underneath it, not the mark.
-   *
-   * Hover DARKENS the fill rather than fading the element, for the reason
-   * the Meta button learned the hard way: `opacity` lightens ink and ground
-   * together and walks contrast the wrong way.
-   */
-  --lime: #bef264;
-  --lime-hover: #aee245;
-  --lime-on: #16161d;
+  /* Accent: Verispend blue. The --violet-* names are legacy and now carry the blue: 100 is the soft fill, 500 the accent, 600 the accent as text on the soft fill. */
+  --violet-100: #E4ECFD;
+  --violet-400: #3B82F6;
+  --violet-500: #2563EB;
+  --violet-600: #1D4FD7;
+  --accent-hover: #1D4FD7;
 
-  /*
-   * Pastel tints — a card GROUND for the KPI row, never a mark.
-   *
-   * Assigned per metric and fixed, so spend is always the violet card; they
-   * carry no data value, because the number printed on top is what carries
-   * it. This is deliberately NOT the `--series-*` ramp: those are tuned as
-   * marks against a 3:1 floor, and a section that borrowed one would put a
-   * data colour on a non-data object — the rule `series-palette.test.ts`
-   * exists to enforce.
-   *
-   * Each clears 4.75:1 against the worst ink that lands on it (--text-muted)
-   * in both themes — the same headroom the ink ramp keeps, so a later
-   * surface tweak cannot quietly push one under the 4.5 floor.
-   */
-  --tint-violet: #ece9fe;
-  --tint-blue: #dfedff;
-  --tint-mint: #d4f5e5;
-  --tint-amber: #fbeecd;
+  /* Lime is retired. The names stay so .btn-lime keeps working, and they now ARE the primary action: blue with its own ink (white in light, near-black in dark). Still a fill, never type (lime-fill.test.ts). */
+  --lime: #2563EB;
+  --lime-hover: #1D4FD7;
+  --lime-on: #FFFFFF;
 
+  /* The KPI card grounds. Verispend tiles are flat, so all four are the card surface; the names stay for BookKpis. */
+  --tint-violet: #FFFFFF;
+  --tint-blue: #FFFFFF;
+  --tint-mint: #FFFFFF;
+  --tint-amber: #FFFFFF;
 
-  /* Ink surfaces — the pill rail, the upsell card, the signature dark panel. */
-  --ink: #1e1e24;
-  --navy: #17182b;
-  --navy-raised: #22233a;
+  /* No dark slabs in Verispend: the old ink and navy surfaces are ordinary theme surfaces now. */
+  --ink: #FFFFFF;
+  --navy: #EEF1F6;
+  --navy-raised: #E4E8F0;
 
-  /* Soft data colours. Categorical, fixed order, never cycled — and never the
-     sole carrier of identity: every mark drawn in these also gets a direct
-     label with its name and number. Measured: they pass CVD separation
-     (ΔE 10.0 deutan) but butter↔blush is ΔE 13.8 for normal vision, below the
-     15 floor, which is precisely why the labels are not optional. */
-  --periwinkle: #8da4de;
-  --periwinkle-soft: #b9c8ee;
-  --butter: #e9d79a;
-  --blush: #efa3a3;
+  /* Soft data colours, from the design's funnel ramp. Labelled wherever drawn. */
+  --periwinkle: #2F6FE0;
+  --periwinkle-soft: #8FB3F2;
+  --butter: #D9A520;
+  --blush: #E88C8C;
 
-  /* Categorical series — fixed order, never cycled. */
-  --series-1: #2a78d6; /* blue    — spend */
-  --series-2: #eb6834; /* orange  — leads */
-  --series-3: #1baf7a; /* aqua    — appointments */
-  --series-4: #eda100;
-  --series-5: #e87ba4;
-  --series-6: #008300;
-  --series-7: #4a3aa7;
-  --series-8: #e34948;
-  /*
-   * The same eight hues, moved to where they can be READ.
-   *
-   * `--series-N` is tuned for a MARK: a 2px line or a filled bar, sitting on a
-   * card, judged against the 3:1 floor for non-text. Setting type in those
-   * values fails, and fails quietly — in light theme only two of the eight
-   * clear 4.5:1 as body text, and `--series-4` amber measures 2.17:1 on white.
-   *
-   * So each hue gets a second value for ink. Hue and saturation are held and
-   * only lightness moves, which is why a heading in `--series-2-ink` still
-   * reads as the same orange as the bar beneath it. Every value clears 4.7:1
-   * against --surface-2 — the WORSE of the two grounds a section heading can
-   * land on — leaving margin above the 4.5 floor so a later surface tweak
-   * cannot silently push one under. series-ink.test.ts holds that line.
-   *
-   * Use `--series-N` for marks and `--series-N-ink` for text. They are not
-   * interchangeable and the test will say so.
-   */
-  --series-1-ink: #2469bd;
-  --series-2-ink: #b94212;
-  --series-3-ink: #137854;
-  --series-4-ink: #8e6100;
-  --series-5-ink: #c82361;
-  --series-6-ink: #007b00;
-  --series-7-ink: #4a3aa7;
-  --series-8-ink: #ce211f;
+  /* The logo's ledger lines, blue to green (spend to the close). Logo only: fixed, never substituted. */
+  --logo-1: #2F6FE0;
+  --logo-2: #2A8FC9;
+  --logo-3: #1D9FA0;
+  --logo-4: #12A374;
 
-  /* Sequential blue ramp — ordinal use starts at 250 on light (2:1 floor). */
+  /* Categorical series, fixed order, never cycled: spend orange, leads blue, booked green, then violet, amber, pink, sky. The design's hues; validated with the dataviz validator in both modes (adjacent CVD >= 8.8, normal-vision >= 20, every mark >= 3:1). Dark marks are the design's hues stepped down to the dark lightness band (OKLCH L <= 0.67). Series 8 is the status red and is never handed to a chart. */
+  --series-1: #D9541F;
+  --series-2: #2563EB;
+  --series-3: #12A374;
+  --series-4: #6D5BD0;
+  --series-5: #A86A00;
+  --series-6: #C2307A;
+  --series-7: #0891B2;
+  --series-8: #C62828;
+
+  /* The same hues, at a lightness that can be READ as text: >= 4.8:1 on page, surface-1 and surface-2, with HSL hue and saturation held and only lightness moved (series-ink.test.ts). Marks are for marks, inks for text. */
+  --series-1-ink: #B5461A;
+  --series-2-ink: #1E5EEA;
+  --series-3-ink: #0D7856;
+  --series-4-ink: #6956CF;
+  --series-5-ink: #945D00;
+  --series-6-ink: #BE2F77;
+  --series-7-ink: #06738D;
+  --series-8-ink: #C62828;
+
+  /* Sequential blue ramp (unchanged; validated earlier). Ordinal use starts at 250. */
   --seq-250: #86b6ef;
   --seq-300: #6da7ec;
   --seq-350: #5598e7;
@@ -188,206 +117,128 @@
   --seq-550: #1c5cab;
   --seq-600: #184f95;
 
-  /* Status — reserved, never reused as a series colour.
+  /* Status, reserved and never a series colour. Almost always TEXT, so each clears 4.5:1 on every surface; --status-ink is the ink on a status fill. Light good is the design's positive green, a different step from the chart's booked green. */
+  --status-good: #0F7A55;
+  --status-warning: #9A5300;
+  --status-serious: #B4410F;
+  --status-critical: #C62828;
+  --status-ink: #FFFFFF;
 
-     🔴 These are almost always TEXT. Of ~155 references across the app, about
-     110 set `color:` and three set a background or border — so the bar is the
-     4.5:1 AA floor for small text, not the 3:1 for a graphical object.
+  /* Tinted status grounds, with their own ink. */
+  --good-bg: #E3F5EC;
+  --good-ink: #0F7A55;
+  --warn-bg: #FDF1DC;
+  --warn-ink: #9A5300;
+  --warn-line: #EFD3A1;
+  --bad-bg: #FDE8E8;
+  --bad-ink: #C62828;
+  --bad-line: #F3C4C4;
 
-     The brief's own #22A06B / #E5484D are 3.0:1 and 3.5:1 on white and would
-     fail that floor outright. They appear in this app only the way the mockups
-     use them — as a fill behind darker text, or as a dot beside a word — never
-     as the text itself. `status-contrast.test.ts` computes every pair and fails
-     the build under 4.5:1, because "looks fine on my monitor" is exactly how
-     the previous set survived for years. */
-  --status-good: #137a13;
-  --status-warning: #8a5f00;
-  --status-serious: #a8481f;
-  --status-critical: #a92626;
-  /* Ink that sits ON a flat status fill. Every one of the four flips to a LIGHT
-     value in dark mode, so a hard-coded white label drops as low as 1.83:1 there
-     (amber) — far under AA. Measured across all four in both themes: white wins
-     every light pair (worst 5.50 on good), near-black wins every dark pair
-     (worst 5.55 on good). One token serves all four because they agree. */
-  --status-ink: #ffffff;
+  /* Delta text: a step away from the status colours, so a trend never impersonates a health dot. */
+  --delta-good: #0B6B48;
+  --delta-bad: #B42318;
 
-  /* Tinted status grounds — the badge and alert fills, with their own ink. */
-  --good-bg: #dcf5e9;
-  --good-ink: #14714a;
-  --warn-bg: #fbf0d6;
-  --warn-ink: #8a6a12;
-  --warn-line: #e8cfa0;
-  --bad-bg: #fbe2e2;
-  --bad-ink: #a3262a;
-  --bad-line: #f0cacb;
+  /* Radius: badges 6, controls 8, buttons/inputs/tiles 10, cards 14, large frames 24 (radius-scale.test.ts holds the steps). */
+  --radius-frame: 24px;
+  --radius-xl: 14px;
+  --radius-lg: 12px;
+  --radius: 10px;
+  --radius-sm: 8px;
+  --radius-xs: 6px;
 
-  /* Delta text: distinct from series green so a trend never impersonates one. */
-  --delta-good: #006300;
-  --delta-bad: #c0392b;
+  /* No gradients in Verispend. The two gradient names now resolve to flat fills. */
+  --g-primary: var(--violet-500);
+  --g-hero: var(--surface-deep);
 
-  /* Radius scale — the frame is the largest thing on screen and reads as one
-     rounded object; everything nested steps down from it.
-
-     🔴 Six steps, and every rounded corner in the app is one of them. Before
-     this there were thirteen hard-coded values (8, 9, 10, 11, 12, 13, 14, 20 …)
-     scattered across 162 call sites, which is what a UI looks like when each
-     component picked a number that felt right on its own. They now resolve
-     through these tokens, guarded by `radius-scale.test.ts`. `--radius-xs` is
-     the floor for sub-scale controls — micro badges, segment toggles, the
-     11px-tall chips inside tables — that a 9px corner visibly over-rounds.
-     Heatmap cells and 3px ticks are drawings, not controls, and stay literal. */
-  --radius-frame: 32px;
-  --radius-xl: 20px;
-  --radius-lg: 16px;
-  --radius: 12px;
-  --radius-sm: 9px;
-  --radius-xs: 7px;
-
-  /* Gradients — the primary action and the hero panel. */
-  /*
-   * The light stop was #7a6cf6, where white measures 3.96:1. Rasterising the
-   * real gradient at real button sizes and reading only the pixels inside each
-   * label's own box put four buttons under AA for real — "Save mapping" 4.37,
-   * "Verify & add" 4.43, "Add client" 4.48 — while a wider one read 4.68, so
-   * the defect moved with the button's geometry. #6a5cf0 puts white at 4.77:1
-   * on the stop ITSELF, which is the top-left corner no glyph reaches, so the
-   * button now clears at every pixel and the margin no longer depends on
-   * padding, label length or where the gradient line happens to fall.
-   */
-  --g-primary: linear-gradient(135deg, #6a5cf0 0%, #5b4cf0 55%, #4a3bd8 100%);
-  /*
-   * Darkened from #6457e6/#5a4fd8/#7468ee. That gradient's light end was
-   * #7468ee, where plain white text measures 4.24:1 — under AA before any
-   * decoration, and the panel lays two blurred white lights over it, which
-   * drag the worst ground to 3.36:1. Measured across all three stops with the
-   * stronger 0.14 light fully over each: nothing cleared, so the ground itself
-   * was the defect, not the text on it. These stops hold white at 4.87:1 or
-   * better everywhere on the panel, including under the lights.
-   */
-  --g-hero: linear-gradient(135deg, #5a4ed2 0%, #5044c4 45%, #5c50ce 100%);
-
-  /* Depth — five named steps, spent by role. A card is a hairline and almost
-     no shadow; the frame is the only thing that really floats. */
-  --shadow-frame: 0 30px 80px -20px rgba(20, 20, 40, 0.18);
-  --shadow-card: 0 1px 2px rgba(16, 16, 30, 0.04);
-  --shadow-sm: 0 1px 2px rgba(16, 16, 30, 0.05);
-  --shadow-elevated: 0 12px 32px -8px rgba(20, 20, 40, 0.2);
-  --shadow-overlay: 0 8px 16px -6px rgba(20, 20, 40, 0.14), 0 32px 80px -20px rgba(20, 20, 40, 0.3);
-  --shadow-violet: 0 8px 20px -6px rgba(91, 76, 240, 0.55);
-  --shadow-row: 0 8px 24px -8px rgba(91, 76, 240, 0.6);
-  --overlay-scrim: rgba(22, 22, 29, 0.42);
-  /* The card is defined by its edge now, not by a lit top hairline. */
-  --card-highlight: none;
+  /* Depth: layers are separated by borders and surface steps, not shadows. One shadow exists, for floating overlays; the rest are a transparent zero shadow so every box-shadow list stays valid. */
+  --shadow-frame: 0 0 #0000;
+  --shadow-card: 0 0 #0000;
+  --shadow-sm: 0 0 #0000;
+  --shadow-elevated: 0 0 #0000;
+  --shadow-overlay: 0 12px 32px rgba(14, 17, 23, 0.14);
+  --shadow-violet: 0 0 #0000;
+  --shadow-row: 0 0 #0000;
+  --overlay-scrim: rgba(14, 17, 23, 0.42);
+  --card-highlight: 0 0 #0000;
   --page-glow: transparent;
-  --accent-glow: var(--shadow-violet);
+  --accent-glow: 0 0 #0000;
+
+  /* The accent and the ink that sits on it: white on blue in light (5.17:1), near-black on blue in dark (7.21:1). */
   --accent: var(--violet-500);
-  --accent-ink: #ffffff;
+  --accent-ink: #FFFFFF;
 
-  /* Glass — five tokens, spent on CHROME only. See the `.glass-*` block
-     near the bottom of this file for where they are allowed to land and,
-     more importantly, where they are not.
+  /* Glass is retired: chrome is opaque. The names stay for the components that read them. */
+  --glass-bg: var(--surface-app);
+  --glass-panel-bg: var(--surface-raised);
+  --glass-blur: 0px;
+  --glass-edge: var(--border);
+  --glass-sheen: transparent;
+  --glass-shadow: 0 0 #0000;
 
-     The two backgrounds are MIXED rather than spelled out per theme.
-     `color-mix()` inside a custom property resolves at the element it is
-     used on, against whichever `--surface-app` / `--surface-raised` is in
-     scope — and the dark scopes redefine both on `:root` itself. So one
-     declaration produces both halves, the same trick `.accent-text` uses
-     for the per-client accent. Only the three tokens that are genuinely
-     "white, at some strength" have to be restated per theme.
-
-     72% and 88%, not the 45% that photographs better: `backdrop-filter`
-     is dropped in High Contrast, on paper, and by a few engines still in
-     use, and what is left in each of those cases still has to be a
-     surface you can read a label on. */
-  --glass-bg: color-mix(in srgb, var(--surface-app) 72%, transparent);
-  --glass-panel-bg: color-mix(in srgb, var(--surface-raised) 88%, transparent);
-  --glass-blur: 18px;
-  /* 🔴 The edge is DARK in light mode and light in dark mode, which is the
-     opposite of the sheen two lines down and is not a mistake. The edge is
-     the panel's outline — a popover floats over a near-white page, and a
-     white rim on a white panel is no rim at all. The sheen is a highlight
-     ON the surface, and a highlight is light in both themes or it is a
-     smudge. They point in different directions because they do different
-     jobs. Light lands at roughly --border-strong (#d8d8e2) over white. */
-  --glass-edge: rgba(24, 24, 44, 0.12);
-  /* The lit top hairline. One pixel of light along the upper edge is what
-     separates "translucent div" from "glass". */
-  --glass-sheen: rgba(255, 255, 255, 0.8);
-  --glass-shadow: 0 10px 30px -18px rgba(20, 20, 40, 0.34);
-
-  /* Motion — one easing, 180–240ms, everywhere. */
+  /* Motion: one easing, 180 to 240ms. */
   --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
 @media (prefers-color-scheme: dark) {
   :root:where(:not([data-theme="light"])) {
     color-scheme: dark;
-
-    --surface-page: #0e0e14;
-    --surface-app: #15151d;
-    --surface-1: #1c1c26;
-    --surface-2: #242430;
-    --surface-raised: #1c1c26;
-    --card-bg: #1c1c26;
-
-    --text-primary: #f2f2f7;
-    --text-secondary: #b4b4c2;
-    --text-muted: #8e8e9e;
-    --text-faint: #6a6a7a;
-
-    --border: #2a2a38;
-    --border-strong: #3a3a4a;
-    --gridline: #26262f;
-    --baseline: #34343f;
-
-    /* Violet lifts off the dark ground rather than inverting — #5b4cf0 on
-       #0e0e14 is 2.6:1 and disappears. #8d7dff is 5.2–6.0:1 on every dark
-       surface here. */
-    --violet-100: #26243d;
-    --violet-400: #a396ff;
-    --violet-500: #8d7dff;
-    --violet-600: #7a6cf6;
-
-    /* Fixed across themes — see the note in the light scope. */
-    --lime: #bef264;
-    --lime-hover: #aee245;
-    --lime-on: #16161d;
-
-    /* Not an inversion: each is stepped down until --text-muted clears
-       4.75:1 on it, the same way the light tints were stepped up. */
-    --tint-violet: #232040;
-    --tint-blue: #11253f;
-    --tint-mint: #0e2a20;
-    --tint-amber: #2d2310;
-
-
-    --ink: #1c1c26;
-    --navy: #14151f;
-    --navy-raised: #1e1f2c;
-
-    --periwinkle: #93a9e2;
-    --periwinkle-soft: #6d80b4;
-    --butter: #d9c78a;
-    --blush: #df9393;
-
-    /* Same eight hues, stepped for the dark surface — not an inversion. */
-    --series-1: #3987e5;
-    --series-2: #d95926;
-    --series-3: #199e70;
-    --series-4: #c98500;
-    --series-5: #d55181;
-    --series-6: #008300;
-    --series-7: #9085e9;
-    --series-8: #e66767;
-    --series-1-ink: #4a91e7;
-    --series-2-ink: #de7044;
-    --series-3-ink: #1aa373;
-    --series-4-ink: #c98500;
-    --series-5-ink: #db6a93;
-    --series-6-ink: #00a700;
-    --series-7-ink: #9085e9;
-    --series-8-ink: #e66767;
-
+    --surface-page: #0A0C11;
+    --surface-app: #0A0C11;
+    --surface-deep: #07090D;
+    --surface-1: #12161F;
+    --surface-2: #171C27;
+    --surface-raised: #12161F;
+    --card-bg: #12161F;
+    --nav-hover: #12161F;
+    --nav-active: #171C27;
+    --text-primary: #F2F5FA;
+    --text-secondary: #B3BBCA;
+    --text-muted: #7D8698;
+    --text-faint: #566074;
+    --border: #232A37;
+    --border-strong: #2E3646;
+    --border-control: #626D84;
+    --gridline: #1A202B;
+    --baseline: #2E3646;
+    --violet-100: #16233D;
+    --violet-400: #8DB9FF;
+    --violet-500: #5E9DFF;
+    --violet-600: #8DB9FF;
+    --accent-hover: #8DB9FF;
+    --lime: #5E9DFF;
+    --lime-hover: #8DB9FF;
+    --lime-on: #0A0C11;
+    --tint-violet: #12161F;
+    --tint-blue: #12161F;
+    --tint-mint: #12161F;
+    --tint-amber: #12161F;
+    --ink: #12161F;
+    --navy: #171C27;
+    --navy-raised: #1D2330;
+    --periwinkle: #5E9DFF;
+    --periwinkle-soft: #3A5C99;
+    --butter: #C89A2E;
+    --blush: #D27474;
+    --logo-1: #5E9DFF;
+    --logo-2: #4DB4D4;
+    --logo-3: #42C8B3;
+    --logo-4: #3DD6A0;
+    --series-1: #E96540;
+    --series-2: #5492F3;
+    --series-3: #00AF6C;
+    --series-4: #8C7CF7;
+    --series-5: #BA8B00;
+    --series-6: #DF5FA3;
+    --series-7: #059FD7;
+    --series-8: #F87171;
+    --series-1-ink: #E96540;
+    --series-2-ink: #5492F3;
+    --series-3-ink: #00AF6C;
+    --series-4-ink: #8C7CF7;
+    --series-5-ink: #BA8B00;
+    --series-6-ink: #DF5FA3;
+    --series-7-ink: #059FD7;
+    --series-8-ink: #F87171;
     --seq-250: #184f95;
     --seq-300: #1c5cab;
     --seq-350: #256abf;
@@ -396,121 +247,98 @@
     --seq-500: #5598e7;
     --seq-550: #6da7ec;
     --seq-600: #86b6ef;
-
-    /* Status, stepped for the dark ground rather than inherited. Rechecked
-       against the new dark surfaces: the tightest is --status-good at 4.57:1
-       on --surface-2. */
-    --status-good: #0ca30c;
-    --status-warning: #fab219;
-    --status-serious: #ec835a;
-    --status-critical: #ff6b6b;
-    --status-ink: #12121a; /* worst 5.55:1, vs 1.83:1 for white on amber */
-
-    --good-bg: #113328;
-    --good-ink: #5ddba5;
-    --warn-bg: #33280e;
-    --warn-ink: #e8c165;
-    --warn-line: #4d3d16;
-    --bad-bg: #37191b;
-    --bad-ink: #f19a9c;
-    --bad-line: #4d2528;
-
-    /* Lifted off #0ca30c, which was IDENTICAL to --status-good in dark mode —
-       so a green delta and a green health dot rendered the same colour,
-       defeating the separation the light pair is explicitly designed for. */
-    --delta-good: #3ecf6b;
-    --delta-bad: #e66767;
-
-    --shadow-frame: 0 30px 80px -20px rgba(0, 0, 0, 0.7);
-    --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.4);
-    --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.45);
-    --shadow-elevated: 0 12px 32px -8px rgba(0, 0, 0, 0.66);
-    --shadow-overlay: 0 10px 24px -8px rgba(0, 0, 0, 0.7), 0 44px 90px -22px rgba(0, 0, 0, 0.95);
-    --shadow-violet: 0 8px 22px -6px rgba(141, 125, 255, 0.4);
-    --shadow-row: 0 8px 24px -8px rgba(141, 125, 255, 0.45);
+    --status-good: #3DD68C;
+    --status-warning: #FBBF24;
+    --status-serious: #F9734E;
+    --status-critical: #F87171;
+    --status-ink: #0A0C11;
+    --good-bg: #12301F;
+    --good-ink: #3DD68C;
+    --warn-bg: #3A2C0A;
+    --warn-ink: #FBBF24;
+    --warn-line: #5A4413;
+    --bad-bg: #3A1A1C;
+    --bad-ink: #F87171;
+    --bad-line: #5C2A2D;
+    --delta-good: #5EE2A0;
+    --delta-bad: #FF8A8A;
+    --shadow-frame: 0 0 #0000;
+    --shadow-card: 0 0 #0000;
+    --shadow-sm: 0 0 #0000;
+    --shadow-elevated: 0 0 #0000;
+    --shadow-overlay: 0 16px 40px rgba(0, 0, 0, 0.55);
+    --shadow-violet: 0 0 #0000;
+    --shadow-row: 0 0 #0000;
     --overlay-scrim: rgba(0, 0, 0, 0.66);
-    --card-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.04);
-    --page-glow: rgba(141, 125, 255, 0.1);
-    --accent-glow: var(--shadow-violet);
-    /*
-     * NOT the light value inverted. --accent is lighter here (#8d7dff), so
-     * white on it drops to 3.23:1 while near-black reaches 5.96:1 — the
-     * accessible choice is the one that looks counterintuitive.
-     */
-    /* Near-white at a tenth of the strength. The light values would put a
-       hard white line across a near-black bar; these read as a sheet edge
-       catching what little light the dark theme has. */
-    --glass-edge: rgba(255, 255, 255, 0.12);
-    --glass-sheen: rgba(255, 255, 255, 0.14);
-    --glass-shadow: 0 10px 30px -18px rgba(0, 0, 0, 0.8);
-    --accent-ink: #12121a;
+    --card-highlight: 0 0 #0000;
+    --page-glow: transparent;
+    --accent-glow: 0 0 #0000;
+    --accent-ink: #0A0C11;
+    --glass-edge: var(--border);
+    --glass-sheen: transparent;
+    --glass-shadow: 0 0 #0000;
   }
 }
 
 :root[data-theme="dark"] {
   color-scheme: dark;
-
-  --surface-page: #0e0e14;
-  --surface-app: #15151d;
-  --surface-1: #1c1c26;
-  --surface-2: #242430;
-  --surface-raised: #1c1c26;
-  --card-bg: #1c1c26;
-
-  --text-primary: #f2f2f7;
-  --text-secondary: #b4b4c2;
-  --text-muted: #8e8e9e;
-  --text-faint: #6a6a7a;
-
-  --border: #2a2a38;
-  --border-strong: #3a3a4a;
-  --gridline: #26262f;
-  --baseline: #34343f;
-
-  --violet-100: #26243d;
-  --violet-400: #a396ff;
-  --violet-500: #8d7dff;
-  --violet-600: #7a6cf6;
-
-  /* Fixed across themes — see the note in the light scope. */
-  --lime: #bef264;
-  --lime-hover: #aee245;
-  --lime-on: #16161d;
-
-  /* Not an inversion: each is stepped down until --text-muted clears
-     4.75:1 on it, the same way the light tints were stepped up. */
-  --tint-violet: #232040;
-  --tint-blue: #11253f;
-  --tint-mint: #0e2a20;
-  --tint-amber: #2d2310;
-
-
-  --ink: #1c1c26;
-  --navy: #14151f;
-  --navy-raised: #1e1f2c;
-
-  --periwinkle: #93a9e2;
-  --periwinkle-soft: #6d80b4;
-  --butter: #d9c78a;
-  --blush: #df9393;
-
-  --series-1: #3987e5;
-  --series-2: #d95926;
-  --series-3: #199e70;
-  --series-4: #c98500;
-  --series-5: #d55181;
-  --series-6: #008300;
-  --series-7: #9085e9;
-  --series-8: #e66767;
-  --series-1-ink: #4a91e7;
-  --series-2-ink: #de7044;
-  --series-3-ink: #1aa373;
-  --series-4-ink: #c98500;
-  --series-5-ink: #db6a93;
-  --series-6-ink: #00a700;
-  --series-7-ink: #9085e9;
-  --series-8-ink: #e66767;
-
+  --surface-page: #0A0C11;
+  --surface-app: #0A0C11;
+  --surface-deep: #07090D;
+  --surface-1: #12161F;
+  --surface-2: #171C27;
+  --surface-raised: #12161F;
+  --card-bg: #12161F;
+  --nav-hover: #12161F;
+  --nav-active: #171C27;
+  --text-primary: #F2F5FA;
+  --text-secondary: #B3BBCA;
+  --text-muted: #7D8698;
+  --text-faint: #566074;
+  --border: #232A37;
+  --border-strong: #2E3646;
+  --border-control: #626D84;
+  --gridline: #1A202B;
+  --baseline: #2E3646;
+  --violet-100: #16233D;
+  --violet-400: #8DB9FF;
+  --violet-500: #5E9DFF;
+  --violet-600: #8DB9FF;
+  --accent-hover: #8DB9FF;
+  --lime: #5E9DFF;
+  --lime-hover: #8DB9FF;
+  --lime-on: #0A0C11;
+  --tint-violet: #12161F;
+  --tint-blue: #12161F;
+  --tint-mint: #12161F;
+  --tint-amber: #12161F;
+  --ink: #12161F;
+  --navy: #171C27;
+  --navy-raised: #1D2330;
+  --periwinkle: #5E9DFF;
+  --periwinkle-soft: #3A5C99;
+  --butter: #C89A2E;
+  --blush: #D27474;
+  --logo-1: #5E9DFF;
+  --logo-2: #4DB4D4;
+  --logo-3: #42C8B3;
+  --logo-4: #3DD6A0;
+  --series-1: #E96540;
+  --series-2: #5492F3;
+  --series-3: #00AF6C;
+  --series-4: #8C7CF7;
+  --series-5: #BA8B00;
+  --series-6: #DF5FA3;
+  --series-7: #059FD7;
+  --series-8: #F87171;
+  --series-1-ink: #E96540;
+  --series-2-ink: #5492F3;
+  --series-3-ink: #00AF6C;
+  --series-4-ink: #8C7CF7;
+  --series-5-ink: #BA8B00;
+  --series-6-ink: #DF5FA3;
+  --series-7-ink: #059FD7;
+  --series-8-ink: #F87171;
   --seq-250: #184f95;
   --seq-300: #1c5cab;
   --seq-350: #256abf;
@@ -519,44 +347,44 @@
   --seq-500: #5598e7;
   --seq-550: #6da7ec;
   --seq-600: #86b6ef;
-
-  /* Mirrors the media-query block above — see the notes there. */
-  --status-good: #0ca30c;
-  --status-warning: #fab219;
-  --status-serious: #ec835a;
-  --status-critical: #ff6b6b;
-  --status-ink: #12121a; /* worst 5.55:1, vs 1.83:1 for white on amber */
-
-  --good-bg: #113328;
-  --good-ink: #5ddba5;
-  --warn-bg: #33280e;
-  --warn-ink: #e8c165;
-  --warn-line: #4d3d16;
-  --bad-bg: #37191b;
-  --bad-ink: #f19a9c;
-  --bad-line: #4d2528;
-
-  --delta-good: #3ecf6b;
-  --delta-bad: #e66767;
-
-  --shadow-frame: 0 30px 80px -20px rgba(0, 0, 0, 0.7);
-  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.4);
-  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.45);
-  --shadow-elevated: 0 12px 32px -8px rgba(0, 0, 0, 0.66);
-  --shadow-overlay: 0 10px 24px -8px rgba(0, 0, 0, 0.7), 0 44px 90px -22px rgba(0, 0, 0, 0.95);
-  --shadow-violet: 0 8px 22px -6px rgba(141, 125, 255, 0.4);
-  --shadow-row: 0 8px 24px -8px rgba(141, 125, 255, 0.45);
+  --status-good: #3DD68C;
+  --status-warning: #FBBF24;
+  --status-serious: #F9734E;
+  --status-critical: #F87171;
+  --status-ink: #0A0C11;
+  --good-bg: #12301F;
+  --good-ink: #3DD68C;
+  --warn-bg: #3A2C0A;
+  --warn-ink: #FBBF24;
+  --warn-line: #5A4413;
+  --bad-bg: #3A1A1C;
+  --bad-ink: #F87171;
+  --bad-line: #5C2A2D;
+  --delta-good: #5EE2A0;
+  --delta-bad: #FF8A8A;
+  --shadow-frame: 0 0 #0000;
+  --shadow-card: 0 0 #0000;
+  --shadow-sm: 0 0 #0000;
+  --shadow-elevated: 0 0 #0000;
+  --shadow-overlay: 0 16px 40px rgba(0, 0, 0, 0.55);
+  --shadow-violet: 0 0 #0000;
+  --shadow-row: 0 0 #0000;
   --overlay-scrim: rgba(0, 0, 0, 0.66);
-  --card-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.04);
-  --page-glow: rgba(141, 125, 255, 0.1);
-  --accent-glow: var(--shadow-violet);
-  --glass-edge: rgba(255, 255, 255, 0.12);
-  --glass-sheen: rgba(255, 255, 255, 0.14);
-  --glass-shadow: 0 10px 30px -18px rgba(0, 0, 0, 0.8);
-  --accent-ink: #12121a;
+  --card-highlight: 0 0 #0000;
+  --page-glow: transparent;
+  --accent-glow: 0 0 #0000;
+  --accent-ink: #0A0C11;
+  --glass-edge: var(--border);
+  --glass-sheen: transparent;
+  --glass-shadow: 0 0 #0000;
 }
 
 @theme inline {
+  /* Inter for the interface, JetBrains Mono for data (labels, numbers, pills),
+     both self-hosted from @fontsource-variable via next/font/local (layout.tsx). */
+  --font-sans: var(--font-inter), system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: var(--font-jetbrains), ui-monospace, "SF Mono", Menlo, monospace;
+
   --color-page: var(--surface-page);
   --color-surface: var(--surface-1);
   --color-surface-2: var(--surface-2);
@@ -592,61 +420,53 @@
 html,
 body {
   color: var(--text-primary);
-  /* Plus Jakarta Sans (self-hosted via next/font/local — see layout.tsx) leads;
-     the system stack catches the case where the variable is unset. Its wide
-     apertures and slightly geometric lowercase hold up at 12px label sizes,
-     which is most of this app. The stack is repeated, not inherited, because a
-     silent fallback to system-ui is the one typography bug nobody notices in
-     review and everybody notices in a client screenshot. */
+  /* Inter (self-hosted via next/font/local — see layout.tsx) leads; the system
+     stack catches the case where the variable is unset. The stack is repeated,
+     not inherited, because a silent fallback to system-ui is the one
+     typography bug nobody notices in review and everybody notices in a client
+     screenshot. */
   font-family:
-    var(--font-jakarta), -apple-system, BlinkMacSystemFont, "SF Pro Display",
-    "SF Pro Text", "Segoe UI", system-ui, sans-serif;
+    var(--font-inter), -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui,
+    sans-serif;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
-  letter-spacing: -0.006em;
 }
 
 body {
-  /* The page is a flat, quiet grey canvas — the app frame is what the eye lands
-     on, and it can only read as floating if the ground behind it is inert. The
-     accent bloom survives only in dark, where --page-glow is non-transparent and
-     the frame needs help separating from near-black. */
-  background:
-    radial-gradient(1200px 560px at 50% -280px, var(--page-glow), transparent),
-    var(--surface-page);
-  background-attachment: fixed;
+  /* Flat ground: Verispend separates layers with borders and surface steps. */
+  background: var(--surface-page);
   min-height: 100vh;
 }
 
-/* Display numerals read tighter and more confident at large sizes. */
+/* JetBrains Mono carries data: it signals "this is a number, a label, a value". */
+.font-data {
+  font-family: var(--font-jetbrains), ui-monospace, "SF Mono", Menlo, monospace;
+}
+
+/* KPI values: the design's mono numerals, tabular so tiles line up. */
 .num-display {
-  font-variant-numeric: proportional-nums;
-  letter-spacing: -0.028em;
-  font-feature-settings: "ss01";
+  font-family: var(--font-jetbrains), ui-monospace, "SF Mono", Menlo, monospace;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  letter-spacing: -0.01em;
 }
 
 /*
- * Tabular figures for anything that sits in a column.
+ * Tabular figures for anything that sits in a column, in the data face.
  *
- * This is what makes a dense metrics table readable — proportional digits make
- * columns of numbers ragged and much slower to scan down. Large standalone
- * numbers keep proportional figures, which look better at display size.
+ * Proportional digits make a column of numbers ragged and slow to scan; the
+ * design sets every figure in JetBrains Mono, which is tabular by nature.
  */
 .tnum {
+  font-family: var(--font-jetbrains), ui-monospace, "SF Mono", Menlo, monospace;
   font-variant-numeric: tabular-nums;
   font-feature-settings: "tnum";
 }
 
 /*
- * The card is an edge, not a slab.
- *
- * It used to carry a lit top hairline and a real drop shadow, which is how a
- * raised object reads on a dark ground. On this light ground the same treatment
- * makes every block look equally important — so depth is spent on the frame and
- * on the two or three things that genuinely float, and the card is defined by a
- * 20px radius and one hairline. --card-highlight resolves to `none` in light and
- * to a faint inset in dark, where an edge alone is not enough separation.
+ * The card: a surface, one hairline, a 14px corner. No shadow; Verispend
+ * separates layers with borders and surface steps.
  */
 .card {
   background: var(--card-bg);
@@ -659,7 +479,7 @@ body {
     transform 0.22s var(--ease);
 }
 
-/* Cards the user can act on lift slightly on hover — a quiet, premium tell. */
+/* Cards the user can act on firm up their edge on hover. */
 .card-interactive:hover {
   box-shadow: var(--card-highlight), var(--shadow-elevated);
   border-color: var(--border-strong);
@@ -671,33 +491,36 @@ body {
  * page reads first without shouting.
  */
 .card-accent {
-  border-color: color-mix(in srgb, var(--accent) 40%, var(--border-strong));
-  box-shadow: var(--card-highlight), var(--shadow-card), var(--accent-glow);
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+  box-shadow: var(--card-highlight), var(--shadow-card);
 }
 .card-accent.card-interactive:hover {
-  border-color: color-mix(in srgb, var(--accent) 55%, var(--border-strong));
-  box-shadow: var(--card-highlight), var(--shadow-elevated), var(--accent-glow);
+  border-color: color-mix(in srgb, var(--accent) 65%, var(--border));
+  box-shadow: var(--card-highlight), var(--shadow-elevated);
 }
 
 /*
- * Section identity — the hue a section wears, set once per section.
+ * Group identity — the hue a group of cards wears, set once per group.
  *
- * `c/[slug]/page.tsx` wraps each section in `.section-band` and writes two
- * custom properties on it: `--section-band` (the MARK value, for the rule) and
- * `--section-ink` (the TEXT value, for the heading). They are different values
- * of the same hue and are not interchangeable; see `--series-N-ink` above.
+ * `.section-band` is the wrapper the dashboard's sections and the client
+ * list's groups share (it carries the entrance motion). A wrapper that ALSO
+ * wears `.section-band-mark` writes two custom properties: `--section-band`
+ * (the MARK value, for the rule) and `--section-ink` (the TEXT value, for the
+ * heading). They are different values of the same hue and are not
+ * interchangeable; see `--series-N-ink` above. Today only the client list's
+ * groups (Live, Needs attention, Not connected yet) do; the Verispend design
+ * sets dashboard section headings in plain ink, with no rule.
  *
  * The heading picks up the ink on its own — every section h2 already asks for
  * `var(--section-ink, var(--text-primary))` — so this rule only has to draw the
  * mark. Both properties inherit, which is what keeps the whole feature to one
- * wrapper: no section component knows it has a colour.
+ * wrapper: no component below knows it has a colour.
  *
- * The fallback is `transparent`, not a colour. Outside a band — a settings
- * form, a modal, the report glossary — the pseudo-element still exists but
- * paints nothing, so a heading that never opted in is pixel-identical to
- * before. That is deliberate: this file cannot see which h2 is a section.
+ * 🔴 Keyed on `-mark`, not on the band: the pseudo-element takes 11px of the
+ * line even when it paints nothing, so a bare band would push every heading
+ * out of line with its card, and forced-colors mode would still draw its bar.
  */
-.section-band h2::before {
+.section-band-mark h2::before {
   content: "";
   display: inline-block;
   width: 3px;
@@ -716,7 +539,7 @@ body {
  * the system palette does honour.
  */
 @media (forced-colors: active) {
-  .section-band h2::before {
+  .section-band-mark h2::before {
     background: none;
     border-left: 3px solid CanvasText;
     width: 0;
@@ -876,64 +699,29 @@ body {
 }
 
 /*
- * 🔴 A client's card on the roll-up, washed with that client's own accent.
+ * A client's uploaded logo, on the white it was drawn for.
  *
- * The colour is IDENTITY, not status. It is the same accent the client's own
- * dashboard wears, so clicking a card lands somewhere that is recognisably the
- * same place — and it follows the client, never their position in the list, so
- * adding or archiving one never repaints the others. The section the card sits
- * in carries the status, in the house status hues, and the two must not be
- * confused: a teal card is not "a teal kind of problem".
+ * Logos arrive as transparent PNGs exported for a white page, so a dark
+ * wordmark vanishes into the dark theme's ground. The plate is white in both
+ * themes, as it is on every report and PDF; on a light page it all but
+ * disappears. Not a token: it is the logo's ground, not the theme's.
+ */
+.logo-plate {
+  background: #ffffff;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 4px 6px;
+}
+
+/*
+ * A client's card on the roll-up: a plain card, as in the design's client list.
  *
- * ── Why 14%, when this shipped at 6% ──────────────────────────────────
- *
- * A client's `brandColor` is normalised on write to clear `BRAND_MIN_CONTRAST`
- * (3:1) against BOTH surfaces, so the wash has to hold for any colour in that
- * band — 42,501 of them — not merely for the six generated accents.
- *
- * At 6% the card was legible and invisible: a white card with a coloured edge.
- * The binding constraint was never the wash, it was ONE INK. `--text-muted` is
- * the faintest token in the house and it was carrying the card's meta line, and
- * brute-forced over the whole band it capped the wash at 6% on its own:
- *
- *   ink set on the card                       max wash still clearing 4.75
- *   --text-primary + --secondary + --muted      6%   ← what shipped
- *   --text-primary + --secondary               17%
- *   --text-primary alone                       60%
- *
- * So the fix was to stop spending the budget on the faintest ink. The meta line
- * moved to `--text-secondary` — it is one of two lines on a card, not a
- * footnote, and it was under-set as muted anyway — and the wash went with it.
- * `--status-critical` ("No events yet") is the binding ink at that depth:
- *
- *   12%  5.07     14%  4.90  ← shipped      16%  4.73  ✗ (floor 4.75)
- *   13%  4.98     15%  4.81
- *
- * 14, not 15, so a text token can be nudged one step without this going under.
- *
- * ⚠️ The budget is spent. Putting `--text-muted` back on this card — a third
- * line, a timestamp, a caption — silently costs 8 points of wash.
- * `client-card-tint.test.ts` reads the inks back out of `ClientCards.tsx` and
- * measures whatever it finds, so that edit fails the build rather than shipping.
- *
- * ── Why the spine is not just var(--accent) ───────────────────────────
- *
- * Because the card beneath it is washed in that same colour, so the spine eats
- * its own contrast: 2.77:1 at full strength, under the 3:1 non-text floor, for
- * exactly the reason the tint-badge rule below documents. The fix is the one
- * already solved in `.accent-fill` directly above — mix toward --text-primary,
- * which darkens in light and lightens in dark, away from the wash in both — at
- * the same 85%. Re-measured against the deeper ground: 3.20:1 worst case, down
- * from 3.31 at 6% and still clear. One constant, two rules, so they cannot
- * drift apart.
- *
- * ⚠️ That 3.20 is a NON-TEXT floor. The spine is a bar and the monogram is a
- * filled tile, both fine; the accent may not carry type on this card. The
- * "Switch to sub-account" line is a text token for that reason.
+ * It used to be washed in the client's own colour. Verispend wears one accent,
+ * and the group a card sits in (Live, Needs attention, Not connected yet)
+ * already carries the status; the monogram tile keeps the accent fill.
  */
 .client-card {
-  background: color-mix(in srgb, var(--accent) 14%, var(--card-bg));
-  border-left: 3px solid color-mix(in srgb, var(--accent) 85%, var(--text-primary));
+  background: var(--card-bg);
 }
 
 /*
@@ -986,44 +774,37 @@ body {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 7px;
-  padding: 9px 14px;
+  gap: 8px;
+  min-height: 36px;
+  padding: 8px 14px;
   font-size: 13px;
   font-weight: 500;
   line-height: 1.25;
   border-radius: var(--radius);
+  border: 1px solid transparent;
 }
 
+/*
+ * The primary button: the house blue with its own ink, white on blue in light
+ * (5.17:1) and near-black on blue in dark (7.21:1), measured in
+ * status-contrast.test.ts. The HOUSE accent, deliberately not var(--accent):
+ * inside /c/[slug] the accent can be a client's own brand colour.
+ */
 .btn-accent {
-  background: var(--g-primary);
-  /*
-   * White stays, and it is measured, not assumed: --g-primary's lightest stop
-   * holds white at 4.77:1, so every pixel of this button clears AA and no
-   * label-geometry argument is needed. See the token for what it took to get
-   * there.
-   */
-  color: #ffffff;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.18),
-    var(--shadow-violet);
+  background: var(--violet-500);
+  color: var(--accent-ink);
   transition:
-    filter 0.16s var(--ease),
-    box-shadow 0.22s var(--ease),
+    background-color 0.16s var(--ease),
     transform 0.18s var(--ease);
 }
 .btn-accent:hover:not(:disabled) {
-  filter: brightness(1.05);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.22),
-    0 12px 28px -8px rgba(91, 76, 240, 0.62);
+  background: var(--accent-hover);
 }
 .btn-accent:active:not(:disabled) {
   transform: translateY(0.5px);
-  filter: brightness(0.97);
 }
 .btn-accent:disabled {
   opacity: 0.5;
-  box-shadow: none;
 }
 
 /*
@@ -1055,12 +836,8 @@ body {
 .btn-lime {
   background: var(--lime);
   color: var(--lime-on);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.28),
-    0 6px 16px -8px rgba(0, 0, 0, 0.35);
   transition:
     background-color 0.16s var(--ease),
-    box-shadow 0.22s var(--ease),
     transform 0.18s var(--ease);
 }
 .btn-lime:hover:not(:disabled) {
@@ -1071,14 +848,13 @@ body {
 }
 .btn-lime:disabled {
   opacity: 0.5;
-  box-shadow: none;
 }
 
-/* Secondary / ghost action — bordered, fills to surface-2 on hover. */
+/* Secondary action: outlined in the control edge (3:1), fills on hover. */
 .btn-ghost {
   background: transparent;
-  border: 1px solid var(--border-strong);
-  color: var(--text-secondary);
+  border: 1px solid var(--border-control);
+  color: var(--text-primary);
   transition:
     background-color 0.16s var(--ease),
     border-color 0.16s var(--ease),
@@ -1348,78 +1124,108 @@ body[data-range-pending="1"]::after {
 /* ================================================================== *
  * The shell
  *
- * Three objects carry the whole redesign, and they are the only places
- * real depth is spent:
+ * Three objects carry the whole layout:
  *
- *   .app-frame     the rounded sheet the entire app sits on
+ *   .app-frame     the content area every page sits in
  *   .sidenav       the labelled column of primary destinations
- *   .segmented     the dark bar of tabs within the current destination
+ *   .tabs          the underlined tabs within the current destination
  *
  * The split between the last two is the one the old sidebar comment
  * argued for and it has not changed: the SIDEBAR is where you can go, the
- * SEGMENTED bar is what you are looking at once you are there. Moving a
- * destination into the segmented bar makes it look like a view of the
- * current page, which is how people end up unable to find it.
+ * TABS are what you are looking at once you are there. Moving a
+ * destination into the tabs makes it look like a view of the current
+ * page, which is how people end up unable to find it.
  * ================================================================== */
 
 /*
- * The frame. One rounded sheet, inset from the page edge, carrying the
- * only large shadow in the system. Everything else is flat by contrast,
- * which is what makes this read as the object and not as a background.
- *
- * The inset collapses below `lg`: on a phone a 24px margin plus a 32px
- * radius eats the usable width, so the frame goes edge-to-edge and square.
+ * The frame: flush with the sidebar, square and flat, as in the Verispend
+ * design (the old floating rounded sheet is gone). `overflow: clip` stays:
+ * wide content scrolls inside its own container, never the page.
  */
 .app-frame {
   background: var(--surface-app);
-  border-radius: var(--radius-frame);
-  box-shadow: var(--shadow-frame);
+  border-radius: 0;
+  box-shadow: none;
   overflow: clip;
-}
-@media (max-width: 1023px) {
-  .app-frame {
-    border-radius: 0;
-    box-shadow: none;
-  }
 }
 
 /*
- * The segmented tab bar. A navy trough with a violet pill behind the
- * current view.
- *
- * The inactive labels sit at 72% white on #17182B, which measures 8.9:1 —
- * they have to stay genuinely readable, because a segmented control where
- * only the selected item is legible reads as a single button and nobody
- * discovers the other tabs.
+ * The segmented control (date ranges, chart toggles): a framed trough with the
+ * selected option filled in the accent, as in the design's range picker.
+ * Options are styled by their own component; `.seg-option` is the shared look.
  */
 .segmented {
   display: inline-flex;
   align-items: center;
   gap: 2px;
-  padding: 4px;
-  background: var(--navy);
-  border-radius: 999px;
+  padding: 3px;
+  background: var(--surface-1);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
 }
-.seg-link {
-  padding: 8px 16px;
-  border-radius: 999px;
-  font-size: 13px;
+.seg-option {
+  padding: 6px 10px;
+  border-radius: var(--radius-xs);
+  font-family: var(--font-jetbrains), ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 12px;
   font-weight: 500;
-  color: rgba(255, 255, 255, 0.72);
+  line-height: 16px;
+  color: var(--text-secondary);
   white-space: nowrap;
   transition:
-    background-color 0.18s var(--ease),
-    color 0.18s var(--ease),
-    transform 0.18s var(--ease);
+    background-color 0.16s var(--ease),
+    color 0.16s var(--ease);
+}
+.seg-option:hover {
+  background: var(--surface-2);
+  color: var(--text-primary);
+}
+.seg-option[aria-pressed="true"],
+.seg-option[aria-checked="true"],
+.seg-option[aria-current]:not([aria-current="false"]) {
+  background: var(--violet-500);
+  color: var(--accent-ink);
+}
+
+/*
+ * The tab bar: underlined, as in the design. The current tab is ink with an
+ * accent rule under it; the rest are body ink. A 2px rule is the whole signal,
+ * so the label colour still changes too (never the rule alone).
+ */
+.tabs {
+  display: flex;
+  align-items: flex-end;
+  gap: 4px;
+  border-bottom: 1px solid var(--border);
+}
+.seg-link {
+  margin-bottom: -1px;
+  padding: 10px 12px;
+  border-bottom: 2px solid transparent;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  transition:
+    border-color 0.16s var(--ease),
+    color 0.16s var(--ease);
 }
 .seg-link:hover {
-  background: rgba(255, 255, 255, 0.08);
-  color: #ffffff;
+  color: var(--text-primary);
+  border-bottom-color: var(--border-strong);
 }
 .seg-link[aria-current="page"] {
-  background: var(--g-primary);
-  color: #ffffff;
-  box-shadow: var(--shadow-violet);
+  color: var(--text-primary);
+  border-bottom-color: var(--violet-500);
+}
+/*
+ * The ring drawn inside the tab. The strip scrolls sideways, and overflow-x
+ * also clips vertically, leaving 2px above and below a tab: the global ring
+ * (2px wide at a 2px offset) was cut down to two side bars that read as tab
+ * separators. Inset, it is whole. (0,2,0) beats the global `:where()` rule.
+ */
+.seg-link:focus-visible {
+  outline-offset: -2px;
 }
 
 /* ================================================================== *
@@ -1438,9 +1244,10 @@ body[data-range-pending="1"]::after {
  */
 .panel-notched {
   position: relative;
-  background: var(--navy);
-  border-radius: 0 var(--radius-xl) var(--radius-xl) var(--radius-xl);
-  color: #ffffff;
+  background: var(--card-bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xl);
+  color: var(--text-primary);
 
   /*
    * 🔴 The on-navy palette, declared HERE and fixed in both themes.
@@ -1454,11 +1261,15 @@ body[data-range-pending="1"]::after {
    * `--navy` moves. Polarity still ships with a caret and its words; the colour
    * only confirms.
    */
-  --panel-ink: #ffffff;
-  --panel-ink-soft: #b9c8ee;
-  --panel-good: #7fe3ae;
-  --panel-bad: #efa3a3;
+  /* Verispend has no dark slab: the panel is a card, and its inks follow the
+     theme like every other card's. Polarity still ships with a caret and its
+     words; the colour only confirms. */
+  --panel-ink: var(--text-primary);
+  --panel-ink-soft: var(--text-secondary);
+  --panel-good: var(--delta-good);
+  --panel-bad: var(--delta-bad);
 }
+/* The panel's title, sitting on the card's own top edge. */
 .panel-tab {
   position: absolute;
   bottom: 100%;
@@ -1466,22 +1277,13 @@ body[data-range-pending="1"]::after {
   display: flex;
   align-items: center;
   gap: 8px;
-  height: 42px;
-  padding: 0 20px;
-  background: var(--navy);
-  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
-  color: #ffffff;
+  height: 34px;
+  padding: 0 2px;
+  background: transparent;
+  color: var(--text-primary);
 }
 .panel-tab::after {
-  content: "";
-  position: absolute;
-  left: 100%;
-  bottom: 0;
-  width: 22px;
-  height: 22px;
-  background: var(--navy);
-  -webkit-mask: radial-gradient(circle 22px at 100% 0, transparent 0 22px, #000 22px);
-  mask: radial-gradient(circle 22px at 100% 0, transparent 0 22px, #000 22px);
+  content: none;
 }
 
 /*
@@ -1527,13 +1329,31 @@ body[data-range-pending="1"]::after {
  * navigations at the same time.
  */
 .sidenav {
-  background: var(--surface-1);
-  /* It sits OUTSIDE the frame, on the page ground, so it needs the frame's own
-     treatment to read as an object rather than as a pale stripe. Same radius
-     family and the same shadow, one step down in radius because it is the
-     smaller of the two panels. */
-  border-radius: var(--radius-xl);
-  box-shadow: var(--shadow-frame);
+  /* The design's sidebar: the recessed ground, one hairline on its right. */
+  background: var(--surface-deep);
+  border-right: 1px solid var(--border);
+  border-radius: 0;
+  box-shadow: none;
+  /*
+   * The house accent in the chrome. A branded client's colour arrives inline
+   * on the page wrapper and is only guaranteed 3:1 against white; on this
+   * recessed ground (#EBEEF4) a brand teal or amber focus ring fell to about
+   * 2.6:1. The dashboard content keeps the brand colour.
+   */
+  --accent: var(--violet-500);
+}
+
+/* A sidebar group heading: the design's mono label. */
+.sidenav-heading {
+  padding: 0 10px;
+  margin: 0 0 6px;
+  font-family: var(--font-jetbrains), ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 14px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--text-muted);
 }
 
 .sidenav-link {
@@ -1541,11 +1361,11 @@ body[data-range-pending="1"]::after {
   display: flex;
   align-items: center;
   gap: 10px;
-  height: 40px;
-  padding-inline: 12px;
-  border-radius: var(--radius-sm);
+  height: 38px;
+  padding-inline: 10px;
+  border-radius: var(--radius);
   color: var(--text-secondary);
-  font-size: 13.5px;
+  font-size: 14px;
   font-weight: 500;
   white-space: nowrap;
   transition:
@@ -1555,7 +1375,7 @@ body[data-range-pending="1"]::after {
 }
 
 .sidenav-link:hover {
-  background: var(--surface-2);
+  background: var(--nav-hover);
   color: var(--text-primary);
 }
 
@@ -1573,8 +1393,9 @@ body[data-range-pending="1"]::after {
  */
 .sidenav-link[aria-current="page"],
 .sidenav-link[aria-current="page"]:hover {
-  background: var(--lime);
-  color: var(--lime-on);
+  background: var(--nav-active);
+  box-shadow: inset 0 0 0 1px var(--border);
+  color: var(--text-primary);
   font-weight: 600;
 }
 
@@ -1587,54 +1408,34 @@ body[data-range-pending="1"]::after {
     /* Flush strip on a phone — the frame drops its radius and shadow at this
        same breakpoint, so the two stay in step rather than one floating above
        a square-cornered sheet. */
-    border-radius: 0;
-    box-shadow: none;
+    border-right: 0;
     border-bottom: 1px solid var(--border);
   }
 }
 
 .card-glass {
-  background: var(--g-primary);
-  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: var(--card-bg);
+  border: 1px solid var(--border);
   border-radius: var(--radius-xl);
-  color: #ffffff;
-  box-shadow: var(--shadow-violet);
+  color: var(--text-primary);
 }
 
-/* The hero block — onboarding, upsells, the empty-state pitch. */
+/* The hero block — onboarding, upsells, the empty-state pitch: the design's
+   recessed callout, framed in the strong line. */
 .card-hero {
-  background: var(--g-hero);
+  background: var(--surface-deep);
+  border: 1px solid var(--border-strong);
   border-radius: var(--radius-xl);
-  color: #ffffff;
+  color: var(--text-primary);
 }
 /*
  * The primary button inverts on the hero. `.btn-accent` IS the violet gradient,
  * so on a violet panel it is a button-shaped smudge — the one place in the app
  * where the accent cannot carry the primary action, and the ground takes over.
  */
-/*
- * On the hero the eyebrow inherits white from the panel; its own --text-muted
- * is a light-ground colour and lands at 1.7:1 here. There is no dimmed white
- * to demote it with either: on a violet this dark, white only clears AA at
- * ~0.95 alpha, which is not a visible step down. Size and case do that job.
- */
+/* The design's eyebrow: the accent, as text on the soft ground. */
 .card-hero .eyebrow {
-  color: #ffffff;
-}
-
-.card-hero .btn-accent {
-  background: #ffffff;
   color: var(--violet-600);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.6),
-    0 8px 20px -8px rgba(12, 10, 40, 0.5);
-}
-.card-hero .btn-accent:hover:not(:disabled) {
-  filter: none;
-  background: #f4f2ff;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.6),
-    0 12px 26px -8px rgba(12, 10, 40, 0.55);
 }
 
 /* A row lifted out of a list on hover, the way the mockups' lead rows do. */
@@ -1664,11 +1465,15 @@ body[data-range-pending="1"]::after {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 3px 9px;
+  padding: 2px 9px;
   border-radius: 999px;
-  font-size: 12px;
+  /* The design's pill is the data face. Case is left alone: a badge can hold a
+     CRM tag or a record type, and uppercasing would misquote it. */
+  font-family: var(--font-jetbrains), ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 11.5px;
   font-weight: 500;
-  line-height: 1.4;
+  line-height: 1.45;
+  letter-spacing: 0.02em;
   white-space: nowrap;
 }
 .badge-good {
@@ -1717,7 +1522,7 @@ body[data-range-pending="1"]::after {
     transform 0.18s var(--ease);
 }
 .chip:hover {
-  border-color: var(--border-strong);
+  border-color: var(--border-control);
   color: var(--text-primary);
 }
 .chip[aria-pressed="true"],
@@ -1759,7 +1564,7 @@ body[data-range-pending="1"]::after {
   display: inline-flex;
   align-items: center;
   padding: 9px 12px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-control);
   border-radius: var(--radius-sm);
   background: var(--surface-1);
   color: var(--text-primary);
@@ -1784,13 +1589,14 @@ body[data-range-pending="1"]::after {
   cursor: not-allowed;
 }
 
-/* Text inputs, selects and textareas across forms. */
+/* Text inputs, selects and textareas across forms: the design's input, on the
+   raised surface with a control edge that clears 3:1 (it was 1.2:1). */
 .field {
   width: 100%;
-  padding: 9px 12px;
+  padding: 8px 12px;
   border-radius: var(--radius);
-  border: 1px solid var(--border);
-  background: var(--surface-1);
+  border: 1px solid var(--border-control);
+  background: var(--surface-2);
   color: var(--text-primary);
   font-size: 14px;
   transition:
@@ -1825,72 +1631,26 @@ body[data-range-pending="1"]::after {
   margin-right: 0.08em;
 }
 
-/* Uppercase eyebrow labels above a figure or a section. */
+/* The design's label: mono, uppercase, tracked, muted. Above a figure or a section. */
 .eyebrow {
+  font-family: var(--font-jetbrains), ui-monospace, "SF Mono", Menlo, monospace;
   font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.06em;
+  font-weight: 500;
+  line-height: 14px;
+  letter-spacing: 0.12em;
   text-transform: uppercase;
   color: var(--text-muted);
 }
 
 /* ================================================================== *
- * Glass
+ * Chrome surfaces: opaque, as in the design.
  *
- * ── Where it is allowed to land ───────────────────────────────────────
- *
- * Glass is only glass when something MOVES behind it. Three surfaces in
- * this app qualify: the sticky header, which the whole page scrolls
- * under; the popovers, which float over whatever the reader was already
- * looking at; and the dialog scrim, which has the entire page behind it.
- *
- * Everywhere else it is an effect with a bill and no picture.
- * `backdrop-filter` promotes a compositor layer and re-samples what sits
- * behind the element on every scroll frame — and on the sidebar, which
- * stands on a ground that is deliberately inert (see `body`: "the page is
- * a flat, quiet grey canvas"), all that work blurs a solid colour into
- * the same solid colour. The lit edge further down is what those surfaces
- * get instead: the look, for one painted pixel.
- *
- * 🔴 It never goes on a table, a card, or anything holding a figure.
- *
- * The blur samples what is behind the element, so a 12px tabular number
- * would sit on a ground that CHANGES as the page scrolls under it —
- * contrast you cannot measure because it is different every frame, on the
- * one part of this app that exists to be read quickly. The brief for this
- * dashboard is dense data that stays legible; a blurred backdrop under a
- * number is the single effect that trades that away for a screenshot.
- *
- * ── The surface has to survive without the blur ───────────────────────
- *
- * `backdrop-filter` is the least dependable property in this file: absent
- * in some engines, switched off in High Contrast, meaningless on paper.
- * All three cases are handled below, and all three arrive at the same
- * place — an ordinary opaque panel. That only works because the mixes are
- * 72% and 88% rather than the 45% that looks better in isolation. See the
- * token block for the arithmetic.
+ * The header bar, the popovers and the dialog scrim were glass (a blur of
+ * whatever scrolled behind them). Verispend has no glass: every surface is
+ * opaque and separated by a hairline, so a 12px number in a popover sits on a
+ * ground that never changes under it. The class names stay; what they paint
+ * is flat.
  * ================================================================== */
-.glass-bar,
-.glass-panel {
-  background: var(--glass-bg);
-  /* Saturation as well as blur: a plain blur of a coloured backdrop
-     averages toward grey, and a header that greys out over a chart reads
-     as dirty glass rather than as glass. */
-  /* 🔴 The PREFIXED property goes first and the standard one last, and
-     that order is load-bearing rather than cosmetic. Lightning CSS (the
-     minifier `next build` runs) treats the pair as one logical property
-     and keeps only the LAST declaration, re-deriving whatever prefixes
-     the browserslist targets need. Written the other way round the
-     standard `backdrop-filter` is the one dropped from the built
-     stylesheet, and Firefox — which has never shipped the `-webkit-`
-     alias — loses the blur with no warning and no fallback, because
-     `@supports not (...)` below is FALSE there: Firefox supports the
-     property perfectly well, it just never receives the declaration.
-     Check a build with `grep -o '[-a-z]*backdrop-filter' .next/static/
-     chunks/*.css | sort | uniq -c` after touching any of these. */
-  -webkit-backdrop-filter: saturate(180%) blur(var(--glass-blur));
-  backdrop-filter: saturate(180%) blur(var(--glass-blur));
-}
 
 /*
  * The sticky bar — a page header, or anything the content scrolls beneath.
@@ -1898,138 +1658,25 @@ body[data-range-pending="1"]::after {
  * 🔴 It owns its own bottom hairline, so do NOT add `border-b` at the call
  * site. globals.css is unlayered while Tailwind's utilities sit in
  * `@layer utilities`, so this shorthand outranks every `border-b-*` in the
- * tree — the same trap `.skeleton { border-radius }` fell into. Owning the
- * edge outright is the version of that with one answer instead of two.
+ * tree. Owning the edge outright is the version of that with one answer.
  */
 .glass-bar {
   position: relative;
+  background: var(--surface-app);
   border-bottom: 1px solid var(--border);
-  box-shadow: var(--glass-shadow);
 }
 
-/*
- * The lit edge, as a fading gradient rather than a flat line.
- *
- * A hairline at constant strength across a full-width bar reads as a
- * border somebody forgot to delete. One that fades out at both ends reads
- * as light catching an edge, which is the entire difference between this
- * and a div at 72% opacity.
- *
- * A pseudo-element rather than an inset box-shadow, because a box-shadow
- * cannot be a gradient. `pointer-events: none` because it covers the top
- * edge of a bar whose contents are all controls.
- */
-.glass-bar::before,
-.segmented::before {
-  content: "";
-  position: absolute;
-  inset: 0 0 auto;
-  height: 1px;
-  pointer-events: none;
-  background: linear-gradient(
-    to right,
-    transparent,
-    var(--glass-sheen) 22%,
-    var(--glass-sheen) 78%,
-    transparent
-  );
-}
-
-/*
- * The floating panel — popovers, the definition tooltip, the date picker.
- *
- * Mixed from --surface-raised because that is the token these already
- * wore, and at 88% rather than the bar's 72% because a popover holds PROSE
- * at 12px over arbitrary page content, where the header holds controls
- * over its own sheet. At 88% over the worst case — a near-black chart —
- * --text-primary still lands above 12:1.
- */
+/* The floating panel — popovers, the definition tooltip, the date picker:
+   the design's one shadow, for overlays only. */
 .glass-panel {
-  background: var(--glass-panel-bg);
-  border: 1px solid var(--glass-edge);
+  background: var(--surface-raised);
+  border: 1px solid var(--border);
   box-shadow: var(--shadow-overlay);
 }
 
-/*
- * The dialog scrim. The one place a blur is unambiguously worth it: the
- * whole page is behind it, none of it is meant to be read while the dialog
- * is open, and pushing it out of focus is what stops a reader's eye from
- * trying. Deliberately light on the blur — 6px, not the bar's 18px — so
- * the page is still recognisable as the place you will be returned to.
- */
+/* The dialog scrim. */
 .scrim-glass {
   background: var(--overlay-scrim);
-  /* Prefix first, standard last — see `.glass-bar` above for why the
-     minifier makes that order matter. */
-  -webkit-backdrop-filter: blur(6px) saturate(120%);
-  backdrop-filter: blur(6px) saturate(120%);
-}
-
-/*
- * No blur available: fall all the way back to the opaque token.
- *
- * This is not a nicety. At 72% with nothing blurring behind it, the
- * header's own labels sit directly over whatever table row happens to be
- * passing under them.
- */
-@supports not (
-  (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))
-) {
-  .glass-bar {
-    background: var(--surface-app);
-  }
-  .glass-panel {
-    background: var(--surface-raised);
-  }
-  .scrim-glass {
-    background: var(--overlay-scrim);
-  }
-}
-
-/*
- * High Contrast replaces the palette wholesale and switches the blur off.
- * Left alone the sheen survives as a white line ruled across a
- * system-coloured bar — the same artefact the section stripe avoids
- * further up, for the same reason.
- */
-@media (forced-colors: active) {
-  .glass-bar::before,
-  .segmented::before {
-    display: none;
-  }
-}
-
-/* ================================================================== *
- * The lit edge on the opaque surfaces
- *
- * The surfaces that are meant to read as physical sheets but have nothing
- * moving behind them get the highlight without the blur. One painted
- * pixel, no compositor layer, no per-frame resample.
- *
- * 🔴 The navy trough takes the same `--glass-sheen` the bar does, and that
- * is the choice worth stating: `--glass-sheen` dims from 0.8 to 0.14
- * between themes because the surfaces it usually lands on flip, and
- * `--navy` does not — it is near-black in both. Using it here therefore
- * gives the pill a bright edge in light and a faint one in dark, on an
- * unchanged ground. That is intentional: in light mode the trough sits on
- * white and needs the edge to separate; in dark it sits on near-black,
- * where a 0.8 white line would be the brightest thing on the screen.
- * ================================================================== */
-.segmented {
-  position: relative;
-}
-
-/*
- * 🔴 Inset past the corner, NOT clipped by `overflow: hidden`.
- *
- * Clipping is the obvious way to keep a straight 1px line off a 999px
- * curve, and it would also cut `--shadow-violet` off the current tab —
- * the one piece of depth in the control, and the thing that says which
- * view you are looking at. 20px is where the radius stops: 999px clamps
- * to half the 40px height.
- */
-.segmented::before {
-  inset: 0 20px auto;
 }
 
 /* ================================================================== *
@@ -2280,9 +1927,9 @@ html {
     transform: translateY(0.5px) scale(0.99);
   }
 
-  /* Small pills: bigger factor again, same reason as the buttons. */
-  .chip:hover,
-  .seg-link:hover {
+  /* Small pills: bigger factor again, same reason as the buttons. The tab
+     links do not grow: an underline tab that scales jitters its own rule. */
+  .chip:hover {
     transform: scale(1.04);
   }
 
@@ -2321,54 +1968,67 @@ html {
  * ================================================================== */
 .paper {
   color-scheme: light;
-  --surface-page: #e9e9ee;
-  --surface-app: #f5f5f9;
-  --surface-1: #ffffff;
-  --surface-2: #efeff2;
-  --surface-raised: #ffffff;
-  --card-bg: #ffffff;
-  --text-primary: #16161d;
-  --text-secondary: #5c5c68;
-  --text-muted: #666673;
-  --text-faint: #a1a1ad;
-  --border: #e6e6ee;
-  --border-strong: #d8d8e2;
-  --gridline: #eeeef3;
-  --baseline: #d8d8e2;
-  --violet-100: #eceafe;
-  --violet-400: #7a6cf6;
-  --violet-500: #5b4cf0;
-  --violet-600: #4a3bd8;
-  --lime: #bef264;
-  --lime-hover: #aee245;
-  --lime-on: #16161d;
-  --tint-violet: #ece9fe;
-  --tint-blue: #dfedff;
-  --tint-mint: #d4f5e5;
-  --tint-amber: #fbeecd;
-  --ink: #1e1e24;
-  --navy: #17182b;
-  --navy-raised: #22233a;
-  --periwinkle: #8da4de;
-  --periwinkle-soft: #b9c8ee;
-  --butter: #e9d79a;
-  --blush: #efa3a3;
-  --series-1: #2a78d6;
-  --series-2: #eb6834;
-  --series-3: #1baf7a;
-  --series-4: #eda100;
-  --series-5: #e87ba4;
-  --series-6: #008300;
-  --series-7: #4a3aa7;
-  --series-8: #e34948;
-  --series-1-ink: #2469bd;
-  --series-2-ink: #b94212;
-  --series-3-ink: #137854;
-  --series-4-ink: #8e6100;
-  --series-5-ink: #c82361;
-  --series-6-ink: #007b00;
-  --series-7-ink: #4a3aa7;
-  --series-8-ink: #ce211f;
+  /* Re-resolved here, against the light tokens below: body's colour was worked
+     out from the dark ink and is inherited as that fixed value, so text that
+     sets no colour of its own would be near-white on the white page. */
+  color: var(--text-primary);
+  --surface-page: #F5F7FB;
+  --surface-app: #F5F7FB;
+  --surface-deep: #EBEEF4;
+  --surface-1: #FFFFFF;
+  --surface-2: #EEF1F6;
+  --surface-raised: #FFFFFF;
+  --card-bg: #FFFFFF;
+  --nav-hover: #F5F7FB;
+  --nav-active: #FFFFFF;
+  --text-primary: #0E1117;
+  --text-secondary: #3D4555;
+  --text-muted: #5B6474;
+  --text-faint: #8B93A3;
+  --border: #DDE2EA;
+  --border-strong: #C5CCD8;
+  --border-control: #7C8598;
+  --gridline: #E8ECF2;
+  --baseline: #C5CCD8;
+  --violet-100: #E4ECFD;
+  --violet-400: #3B82F6;
+  --violet-500: #2563EB;
+  --violet-600: #1D4FD7;
+  --accent-hover: #1D4FD7;
+  --lime: #2563EB;
+  --lime-hover: #1D4FD7;
+  --lime-on: #FFFFFF;
+  --tint-violet: #FFFFFF;
+  --tint-blue: #FFFFFF;
+  --tint-mint: #FFFFFF;
+  --tint-amber: #FFFFFF;
+  --ink: #FFFFFF;
+  --navy: #EEF1F6;
+  --navy-raised: #E4E8F0;
+  --periwinkle: #2F6FE0;
+  --periwinkle-soft: #8FB3F2;
+  --butter: #D9A520;
+  --blush: #E88C8C;
+  --logo-1: #2F6FE0;
+  --logo-2: #2A8FC9;
+  --logo-3: #1D9FA0;
+  --logo-4: #12A374;
+  --series-1: #D9541F;
+  --series-2: #2563EB;
+  --series-3: #12A374;
+  --series-4: #6D5BD0;
+  --series-5: #A86A00;
+  --series-6: #C2307A;
+  --series-7: #0891B2;
+  --series-8: #C62828;
+  --series-1-ink: #B5461A;
+  --series-2-ink: #1E5EEA;
+  --series-3-ink: #0D7856;
+  --series-4-ink: #6956CF;
+  --series-5-ink: #945D00;
+  --series-6-ink: #BE2F77;
+  --series-7-ink: #06738D;
+  --series-8-ink: #C62828;
   --seq-250: #86b6ef;
   --seq-300: #6da7ec;
   --seq-350: #5598e7;
@@ -2377,36 +2037,36 @@ html {
   --seq-500: #256abf;
   --seq-550: #1c5cab;
   --seq-600: #184f95;
-  --status-good: #137a13;
-  --status-warning: #8a5f00;
-  --status-serious: #a8481f;
-  --status-critical: #a92626;
-  --status-ink: #ffffff;
-  --good-bg: #dcf5e9;
-  --good-ink: #14714a;
-  --warn-bg: #fbf0d6;
-  --warn-ink: #8a6a12;
-  --warn-line: #e8cfa0;
-  --bad-bg: #fbe2e2;
-  --bad-ink: #a3262a;
-  --bad-line: #f0cacb;
-  --delta-good: #006300;
-  --delta-bad: #c0392b;
-  --shadow-frame: 0 30px 80px -20px rgba(20, 20, 40, 0.18);
-  --shadow-card: 0 1px 2px rgba(16, 16, 30, 0.04);
-  --shadow-sm: 0 1px 2px rgba(16, 16, 30, 0.05);
-  --shadow-elevated: 0 12px 32px -8px rgba(20, 20, 40, 0.2);
-  --shadow-overlay: 0 8px 16px -6px rgba(20, 20, 40, 0.14), 0 32px 80px -20px rgba(20, 20, 40, 0.3);
-  --shadow-violet: 0 8px 20px -6px rgba(91, 76, 240, 0.55);
-  --shadow-row: 0 8px 24px -8px rgba(91, 76, 240, 0.6);
-  --overlay-scrim: rgba(22, 22, 29, 0.42);
-  --card-highlight: none;
+  --status-good: #0F7A55;
+  --status-warning: #9A5300;
+  --status-serious: #B4410F;
+  --status-critical: #C62828;
+  --status-ink: #FFFFFF;
+  --good-bg: #E3F5EC;
+  --good-ink: #0F7A55;
+  --warn-bg: #FDF1DC;
+  --warn-ink: #9A5300;
+  --warn-line: #EFD3A1;
+  --bad-bg: #FDE8E8;
+  --bad-ink: #C62828;
+  --bad-line: #F3C4C4;
+  --delta-good: #0B6B48;
+  --delta-bad: #B42318;
+  --shadow-frame: 0 0 #0000;
+  --shadow-card: 0 0 #0000;
+  --shadow-sm: 0 0 #0000;
+  --shadow-elevated: 0 0 #0000;
+  --shadow-overlay: 0 12px 32px rgba(14, 17, 23, 0.14);
+  --shadow-violet: 0 0 #0000;
+  --shadow-row: 0 0 #0000;
+  --overlay-scrim: rgba(14, 17, 23, 0.42);
+  --card-highlight: 0 0 #0000;
   --page-glow: transparent;
-  --accent-glow: var(--shadow-violet);
-  --glass-edge: rgba(24, 24, 44, 0.12);
-  --glass-sheen: rgba(255, 255, 255, 0.8);
-  --glass-shadow: 0 10px 30px -18px rgba(20, 20, 40, 0.34);
-  --accent-ink: #ffffff;
+  --accent-glow: 0 0 #0000;
+  --accent-ink: #FFFFFF;
+  --glass-edge: var(--border);
+  --glass-sheen: transparent;
+  --glass-shadow: 0 0 #0000;
 }
 
 /* ================================================================== *
@@ -2454,49 +2114,61 @@ html {
 
     --surface-page: #ffffff;
     --surface-app: #ffffff;
+    --surface-deep: #ffffff;
     --surface-1: #ffffff;
-    --surface-2: #f3f3f0;
+    --surface-2: #f1f3f7;
     --surface-raised: #ffffff;
     --card-bg: #ffffff;
-
-    --text-primary: #0b0b0b;
-    --text-secondary: #45443f;
-    --text-muted: #5c5b56;
-    /* Darker than on screen: faint ink is a screen affordance, and #a1a1ad
-       laser-printed at 300dpi is close to invisible. */
-    --text-faint: #6f6e69;
-
-    --border: rgba(11, 11, 11, 0.18);
-    --border-strong: rgba(11, 11, 11, 0.28);
-    --gridline: #dedcd4;
-    --baseline: #b4b3a8;
-
-    --series-1: #2a78d6;
-    --series-2: #eb6834;
-    --series-3: #1baf7a;
-    --series-4: #eda100;
-    --series-5: #e87ba4;
-    --series-6: #008300;
-    --series-7: #4a3aa7;
-    --series-8: #e34948;
-    --series-1-ink: #2469bd;
-    --series-2-ink: #b94212;
-    --series-3-ink: #137854;
-    --series-4-ink: #8e6100;
-    --series-5-ink: #c82361;
-    --series-6-ink: #007b00;
-    --series-7-ink: #4a3aa7;
-    --series-8-ink: #ce211f;
-
-    --lime: #bef264;
-    --lime-hover: #aee245;
-    --lime-on: #16161d;
-
-    --tint-violet: #ece9fe;
-    --tint-blue: #dfedff;
-    --tint-mint: #d4f5e5;
-    --tint-amber: #fbeecd;
-
+    --nav-hover: #F5F7FB;
+    --nav-active: #FFFFFF;
+    --text-primary: #0b0d12;
+    --text-secondary: #3d4555;
+    --text-muted: #4f5767;
+    --text-faint: #6b7383;
+    --border: rgba(11, 13, 18, 0.18);
+    --border-strong: rgba(11, 13, 18, 0.28);
+    --border-control: #6b7383;
+    --gridline: #dde2ea;
+    --baseline: #aeb6c4;
+    --violet-100: #E4ECFD;
+    --violet-400: #3B82F6;
+    --violet-500: #2563EB;
+    --violet-600: #1D4FD7;
+    --accent-hover: #1D4FD7;
+    --lime: #2563EB;
+    --lime-hover: #1D4FD7;
+    --lime-on: #FFFFFF;
+    --tint-violet: #ffffff;
+    --tint-blue: #ffffff;
+    --tint-mint: #ffffff;
+    --tint-amber: #ffffff;
+    --ink: #ffffff;
+    --navy: #f1f3f7;
+    --navy-raised: #e4e8f0;
+    --periwinkle: #2F6FE0;
+    --periwinkle-soft: #8FB3F2;
+    --butter: #D9A520;
+    --blush: #E88C8C;
+    --logo-1: #2F6FE0;
+    --logo-2: #2A8FC9;
+    --logo-3: #1D9FA0;
+    --logo-4: #12A374;
+    --series-1: #D9541F;
+    --series-2: #2563EB;
+    --series-3: #12A374;
+    --series-4: #6D5BD0;
+    --series-5: #A86A00;
+    --series-6: #C2307A;
+    --series-7: #0891B2;
+    --series-8: #C62828;
+    --series-1-ink: #B5461A;
+    --series-2-ink: #1E5EEA;
+    --series-3-ink: #0D7856;
+    --series-4-ink: #6956CF;
+    --series-5-ink: #945D00;
+    --series-6-ink: #BE2F77;
+    --series-7-ink: #06738D;
+    --series-8-ink: #C62828;
     --seq-250: #86b6ef;
     --seq-300: #6da7ec;
     --seq-350: #5598e7;
@@ -2505,68 +2177,37 @@ html {
     --seq-500: #256abf;
     --seq-550: #1c5cab;
     --seq-600: #184f95;
-
-    --status-good: #0ca30c;
-    --status-warning: #b07800;
-    --status-serious: #c25a2c;
-    --status-critical: #c0392b;
-    /* Paper is a light ground, so the light-theme value is the correct one. */
-    --status-ink: #ffffff;
-    --delta-good: #006300;
-    --delta-bad: #c0392b;
-
-    /* Badge and alert grounds. The dark theme's versions are near-black
-       tints, which print as solid blocks with the label lost inside. */
-    --good-bg: #dcf5e9;
-    --good-ink: #14714a;
-    --warn-bg: #fbf0d6;
-    --warn-ink: #8a6a12;
-    --warn-line: #e8cfa0;
-    --bad-bg: #fbe2e2;
-    --bad-ink: #a3262a;
-    --bad-line: #f0cacb;
-
-    /* Brand and the dark shell surfaces. A report carries a violet header
-       and the occasional dark panel; those are intentional ink, so they
-       keep their light-theme values rather than the dark theme's lifted
-       ones (#8d7dff prints as a washed lilac). */
-    --violet-100: #eceafe;
-    --violet-400: #7a6cf6;
-    --violet-500: #5b4cf0;
-    --violet-600: #4a3bd8;
-    --accent: var(--violet-500);
-    --ink: #1e1e24;
-    --navy: #17182b;
-    --navy-raised: #22233a;
-
-    --periwinkle: #8da4de;
-    --periwinkle-soft: #b9c8ee;
-    --butter: #e9d79a;
-    --blush: #efa3a3;
-
-    /* Elevation is a screen idiom. On paper a border does the job and a
-       grey drop shadow just muddies the edge. */
-    --shadow-card: none;
-    --shadow-elevated: none;
-    --shadow-overlay: none;
-    --shadow-sm: none;
-    --shadow-frame: none;
-    --shadow-violet: none;
-    --shadow-row: none;
-    /* Print forces a light ground, so the light-theme value is the correct one. */
-    --accent-ink: #ffffff;
-    --overlay-scrim: rgba(17, 17, 22, 0.42);
-    --card-highlight: none;
+    --status-good: #0F7A55;
+    --status-warning: #9A5300;
+    --status-serious: #B4410F;
+    --status-critical: #C62828;
+    --status-ink: #FFFFFF;
+    --good-bg: #E3F5EC;
+    --good-ink: #0F7A55;
+    --warn-bg: #FDF1DC;
+    --warn-ink: #9A5300;
+    --warn-line: #EFD3A1;
+    --bad-bg: #FDE8E8;
+    --bad-ink: #C62828;
+    --bad-line: #F3C4C4;
+    --delta-good: #0B6B48;
+    --delta-bad: #B42318;
+    --shadow-frame: 0 0 #0000;
+    --shadow-card: 0 0 #0000;
+    --shadow-sm: 0 0 #0000;
+    --shadow-elevated: 0 0 #0000;
+    --shadow-overlay: 0 12px 32px rgba(14, 17, 23, 0.14);
+    --shadow-violet: 0 0 #0000;
+    --shadow-row: 0 0 #0000;
+    --overlay-scrim: rgba(14, 17, 23, 0.42);
+    --card-highlight: 0 0 #0000;
     --page-glow: transparent;
-    --accent-glow: none;
-    /* Glass. The blur is switched off further down, so what is left is a
-       plain panel and the two decorative tokens have nothing to decorate:
-       a lit edge is light on a screen and a grey rule on paper. The edge
-       keeps a value because it is a real outline — a popover printed from
-       a share link still needs a border. */
-    --glass-edge: rgba(24, 24, 44, 0.12);
+    --accent-glow: 0 0 #0000;
+    --accent-ink: #FFFFFF;
+    --glass-edge: var(--border);
     --glass-sheen: transparent;
-    --glass-shadow: none;
+    --glass-shadow: 0 0 #0000;
+    --accent: var(--violet-500);
   }
 
   /* Honour the palette rather than letting the browser "save ink" by

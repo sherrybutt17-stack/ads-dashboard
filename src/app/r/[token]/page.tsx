@@ -381,8 +381,12 @@ function ShareProblem({ reason }: { reason: ShareFailure }) {
  * here. Selling them the product on the way in would be the wrong room.
  */
 function Centred({ children }: { children: React.ReactNode }) {
+  /*
+   * `paper`: the gate and the error pages stay light, like the document behind
+   * them. The reader has no account here and so no theme of their own.
+   */
   return (
-    <div className="flex min-h-full flex-1 flex-col lg:p-5">
+    <div className="paper flex min-h-full flex-1 flex-col lg:p-5" style={{ background: "var(--surface-page)" }}>
       <div className="app-frame flex flex-1 items-center justify-center px-4 py-20">
         <div className="w-full max-w-[420px]">{children}</div>
       </div>

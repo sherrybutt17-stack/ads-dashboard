@@ -1,5 +1,6 @@
 /**
- * The rounded frame every non-dashboard page sits on.
+ * The frame every non-dashboard page sits in: the sidebar and the content,
+ * flush, as in the Verispend design.
  *
  * The client dashboard builds its own version of this inline — not because it
  * needs a different arrangement, it does not, but because the client's accent
@@ -7,12 +8,6 @@
  * the sidebar and the frame alike. Passing a `style` through here would be one
  * prop that exactly one caller ever sets. Everything else — the roll-up,
  * Settings, Users, Audit, Connections, Branding — wants exactly this.
- *
- * The inset padding is the design, not decoration: a flat grey ground showing
- * on all four sides is what makes the frame read as one object rather than as a
- * background colour. It collapses below `lg`, where 20px of margin plus a 32px
- * radius would eat the usable width of a phone — `.app-frame` drops its radius
- * and its shadow at the same breakpoint so the two stay in step.
  *
  * ── The `nav` slot ────────────────────────────────────────────────────
  *
@@ -42,14 +37,14 @@ export function AppShell({
 }) {
   if (!nav) {
     return (
-      <div className="flex min-h-full flex-1 flex-col lg:p-5">
+      <div className="flex min-h-full flex-1 flex-col">
         <div className="app-frame flex min-w-0 flex-1 flex-col">{children}</div>
       </div>
     );
   }
 
   return (
-    <div className="flex min-h-full flex-1 flex-col lg:flex-row lg:gap-5 lg:p-5">
+    <div className="flex min-h-full flex-1 flex-col lg:flex-row">
       {nav}
       <div className="app-frame flex min-w-0 flex-1 flex-col">{children}</div>
     </div>

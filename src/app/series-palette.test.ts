@@ -68,8 +68,11 @@ const DRAWS_DATA = new Set([
  * inside a chart's own bounds is affected, so a legend still means what it says.
  *
  * Keep this set at one entry. A second name on it is the rule dissolving.
+ *
+ * Empty since the Verispend design (Dec 2026): section headings are set in ink
+ * and the per-section band was removed, so no page borrows the ramp any more.
  */
-const WAYFINDING = new Set(["app/c/[slug]/page.tsx"]);
+const WAYFINDING = new Set<string>([]);
 
 function walk(dir: string, out: string[] = []): string[] {
   for (const entry of readdirSync(dir)) {

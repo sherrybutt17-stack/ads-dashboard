@@ -66,4 +66,29 @@ describe("the paper theme", () => {
     expect(DOC).toContain('className="paper flex min-h-full flex-1 flex-col"');
     expect(DOC).toContain('background: "var(--surface-page)"');
   });
+
+  it("🔴 is what the report and dataset documents are drawn on too", () => {
+    /*
+     * Dec 2026: the app's default theme became dark. A shared or emailed
+     * report link (`ReportDocument`, not the board) opened dark for every
+     * reader with no stored theme, while the PDF of the same report stayed
+     * light. Every shared document is light, whichever kind it is.
+     */
+    for (const file of [
+      ["report", "ReportDocument.tsx"],
+      ["report", "DatasetDocument.tsx"],
+    ]) {
+      const src = readFileSync(join(__dirname, "..", "components", ...file), "utf8");
+      expect(src, `${file[1]} is not on paper`).toContain('className="paper');
+      expect(src, `${file[1]} paints no light ground`).toContain('background: "var(--surface-page)"');
+    }
+    // The share link's password gate and its expired / revoked pages.
+    const gate = readFileSync(join(__dirname, "r", "[token]", "page.tsx"), "utf8");
+    expect(gate).toContain('className="paper flex min-h-full flex-1 flex-col');
+  });
+
+  it("re-resolves the text colour, which body inherited as the dark ink", () => {
+    const at = CSS.indexOf("\n.paper {");
+    expect(CSS.slice(at, CSS.indexOf("}", at))).toContain("color: var(--text-primary);");
+  });
 });

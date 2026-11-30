@@ -1,6 +1,5 @@
-import { SideNav, type NavItem } from "@/components/SideNav";
-import { roleLabel } from "@/lib/roles";
-import { ROLE_INFO, effectivePlatformRole, isPlatformLogin } from "@/lib/platform-roles";
+import { SideNav, type NavGroup, type NavItem } from "@/components/SideNav";
+import { agencyNavGroups, personNameFor, sessionRoleLabel } from "@/lib/nav-groups";
 import type { SessionPayload } from "@/lib/session";
 
 /**
@@ -31,7 +30,7 @@ import type { SessionPayload } from "@/lib/session";
  * `usePathname()` returns the path without the query, so an href carrying one
  * can never equal it. See `NavItem`.
  */
-export function ClientSideNav({
+export async function ClientSideNav({
   slug,
   brandName,
   session,
@@ -42,83 +41,44 @@ export function ClientSideNav({
   presentHref = `/c/${slug}/present`,
 }: {
   slug: string;
-  /** The client's display name — their branding's, falling back to the record's. */
   brandName: string;
   session: SessionPayload | null;
   staff: boolean;
-  /** Whether the agency has opened the branding page to the client. */
   brandingEditable: boolean;
-  /** A dot on Connections when a pipe is broken rather than merely quiet. */
   warnConnections?: boolean;
   boardHref?: string;
-  /** Unused while the Report item is hidden (below); kept so callers need no change to bring it back. */
   reportHref?: string;
   presentHref?: string;
 }) {
-  const items: NavItem[] = [
-    { href: `/c/${slug}`, exact: true, label: "Overview", icon: "chart" },
+  const clientItems: NavItem[] = [
+    { href: `/c/${slug}`, exact: true, label: "Overview" },
     // Prefix-matched, so the editor at /board/edit keeps it lit.
-    { href: boardHref, match: `/c/${slug}/board`, label: "Board", icon: "board" },
-    /*
-     * Hidden on request (27 Oct 2026): the Board is the client document now.
-     * The report page itself stays — emailed and shared report links open it.
-     * To bring the item back, restore this entry and destructure `reportHref`.
-     *
-     * {
-     *   href: reportHref,
-     *   match: `/c/${slug}/report`,
-     *   label: "Report",
-     *   icon: "fileText",
-     * },
-     */
-    {
-      href: presentHref,
-      match: `/c/${slug}/present`,
-      label: "Present",
-      icon: "presentation",
-    },
+    { href: boardHref, match: `/c/${slug}/board`, label: "Board" },
+    { href: presentHref, match: `/c/${slug}/present`, label: "Present" },
     ...(staff
-      ? ([
-          {
-            href: `/c/${slug}/setup`,
-            label: "Connections",
-            icon: "plug",
-            warn: warnConnections,
-          },
-        ] as NavItem[])
+      ? ([{ href: `/c/${slug}/setup`, label: "Connections", warn: warnConnections }] as NavItem[])
       : []),
     ...(staff || brandingEditable
-      ? ([
-          { href: `/c/${slug}/branding`, label: "Branding", icon: "palette" },
-        ] as NavItem[])
+      ? ([{ href: `/c/${slug}/branding`, label: "Branding" }] as NavItem[])
       : []),
-    /*
-     * Last, not first. It is the way OUT of this client — every other item is a
-     * view of the client whose name is at the top of the column, and putting
-     * "All clients" above them would read as the heading for the group.
-     */
-    { href: "/", exact: true, label: "All clients", icon: "grid" },
   ];
 
-  return (
-    <SideNav
-      brandMark={brandName.trim().charAt(0).toUpperCase() || "•"}
-      brandName={brandName}
-      brandHref={`/c/${slug}`}
-      items={items}
-      /*
-       * A platform login reads its team role, as in AgencyShell: a support
-       * agent must not be told they are signed in as "Superadmin" just because
-       * every team login is stored with that login role.
-       */
-      roleLabel={
-        isPlatformLogin(session)
-          ? (() => {
-              const r = effectivePlatformRole(session);
-              return r ? ROLE_INFO[r].label : null;
-            })()
-          : roleLabel(session?.role)
-      }
-    />
-  );
+  /*
+   * As the design draws a client's page: the agency's own destinations first,
+   * in the same places as on every other page, then this client's, under its
+   * name. A client login has no agency pages, so it gets its client's links and
+   * the way back to its list of dashboards.
+   */
+  const [agencyGroups, personName] = await Promise.all([
+    staff ? agencyNavGroups(session) : Promise.resolve([] as NavGroup[]),
+    personNameFor(session),
+  ]);
+  const groups: NavGroup[] = staff
+    ? [...agencyGroups, { heading: brandName, items: clientItems }]
+    : [
+        { heading: brandName, items: clientItems },
+        { items: [{ href: "/", exact: true, label: "All clients" }] },
+      ];
+
+  return <SideNav groups={groups} personName={personName} roleLabel={sessionRoleLabel(session)} />;
 }

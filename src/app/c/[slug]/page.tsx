@@ -29,7 +29,6 @@ import { SyncIndicator } from "@/components/SyncIndicator";
 import { DateRangePicker } from "@/components/DateRangePicker";
 import { ShareReport } from "@/components/ShareReport";
 import { ExportMenu } from "@/components/ExportMenu";
-import { Icon } from "@/components/Icon";
 import { adPipeState, crmPipeState } from "@/components/DataState";
 import { getAdPipeStatus, getCrmPipeStatus } from "@/lib/metrics/pipe-status";
 import { buildInsights } from "@/lib/metrics/insights";
@@ -503,20 +502,14 @@ export default async function ClientDashboard({
 
   return (
     /*
-     * The page canvas and the frame that floats on it.
+     * The sidebar and the frame, flush, as in the Verispend design.
      *
-     * The padding is the design: a flat grey ground showing on all four sides
-     * is what lets the frame read as a single rounded object rather than as a
-     * background colour. It collapses to nothing below `lg`, where 20px of
-     * margin plus a 32px radius would eat the usable width of a phone — see
-     * `.app-frame`, which drops its radius and shadow at the same breakpoint.
-     *
-     * At the same breakpoint the sidebar turns from a labelled column on the
-     * left into a horizontal bar above the frame, which is why this is a
-     * `flex-col` that becomes a `flex-row`.
+     * Below `lg` the sidebar turns from a labelled column on the left into a
+     * horizontal bar above the frame, which is why this is a `flex-col` that
+     * becomes a `flex-row`.
      */
     <div
-      className="flex min-h-full flex-1 flex-col gap-3 lg:flex-row lg:gap-5 lg:p-5"
+      className="flex min-h-full flex-1 flex-col lg:flex-row"
       style={accentVars}
     >
       <ClientSideNav
@@ -600,7 +593,7 @@ export default async function ClientDashboard({
               them to a second row with the name intact.
             */}
             <div className="flex min-w-0 flex-1 basis-[15rem] items-center gap-3">
-              {branding.hasLogo ? (
+              {branding.hasLogo && (
                 /*
                  * The client's own mark, at the client's own dashboard.
                  *
@@ -613,47 +606,29 @@ export default async function ClientDashboard({
                 <img
                   src={`/api/c/${slug}/branding/logo?v=${branding.logoVersion}`}
                   alt={brandName}
-                  className="h-9 w-auto max-w-[160px] shrink-0 object-contain"
+                  /* `.logo-plate`: the white the logo was drawn for, in both themes. */
+                  className="logo-plate h-10 w-auto max-w-[160px] shrink-0 object-contain"
                 />
-              ) : (
-                <div
-                  aria-hidden="true"
-                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[var(--radius)] text-[15px] font-bold text-white"
-                  style={{
-                    background:
-                      "linear-gradient(135deg, var(--accent) 0%, color-mix(in srgb, var(--accent) 50%, #0d1b30) 100%)",
-                    boxShadow:
-                      "0 2px 10px -2px color-mix(in srgb, var(--accent) 55%, transparent), inset 0 1px 0 rgba(255,255,255,0.25)",
-                  }}
-                >
-                  {brandName.trim().charAt(0).toUpperCase() || "•"}
-                </div>
               )}
+              {/*
+                The design's client header: a breadcrumb back to the list, then
+                the client's name with its freshness beside it. Freshness sits
+                next to the name it describes, never on the controls side, where
+                it wrapped onto a ragged line of its own.
+              */}
               <div className="min-w-0">
-                <Link
-                  href="/"
-                  title="Back to all clients"
-                  className="mb-1 inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium transition-colors hover:opacity-80"
-                  style={{
-                    color: "var(--text-secondary)",
-                    borderColor: "var(--border-strong)",
-                    background: "var(--surface-2)",
-                  }}
-                >
-                  <Icon name="arrowLeft" size={12} /> All clients
-                </Link>
-                {/*
-                  Freshness sits beside the name it describes. On the controls
-                  side it wrapped onto a line of its own above the picker, and
-                  the header read as a ragged staircase of three rows.
-                */}
-                <div className="flex min-w-0 items-baseline gap-2.5">
+                <nav aria-label="Breadcrumb" className="text-[13px]" style={{ color: "var(--text-muted)" }}>
+                  {/* Underlined at rest: its colour alone is too close to the muted text beside it. */}
+                  <Link href="/" className="underline underline-offset-2" style={{ color: "var(--violet-600)" }}>
+                    All clients
+                  </Link>
+                  <span aria-hidden="true"> / </span>
+                  <span>{brandName}</span>
+                </nav>
+                <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
                   <h1
-                    className="min-w-0 truncate text-[17px] leading-tight font-semibold"
-                    style={{
-                      color: "var(--text-primary)",
-                      letterSpacing: "-0.012em",
-                    }}
+                    className="min-w-0 truncate text-[24px] leading-[30px] font-bold sm:text-[28px] sm:leading-[34px]"
+                    style={{ color: "var(--text-primary)", letterSpacing: "-0.02em" }}
                   >
                     {brandName}
                   </h1>
@@ -868,29 +843,15 @@ export default async function ClientDashboard({
           untouched.
         */}
           {tabSections.map((s) => (
+            /*
+              No per-section colour: the Verispend design sets section headings
+              in ink, with no stripe or wash. The band stays for the entrance
+              motion; without `.section-band-mark` it draws no rule and takes
+              no space before the heading (see globals.css).
+            */
             <div
               key={s.id}
               className="section-band"
-              style={
-                {
-                  "--section-band": `var(--series-${s.hue})`,
-                  "--section-ink": `var(--series-${s.hue}-ink)`,
-                  /*
-                   * The wash across the top of the card. Mixed from the MARK
-                   * value, not the ink: the ink is darkened for contrast as
-                   * text, and a tint mixed from it reads muddy rather than
-                   * coloured.
-                   *
-                   * 6% because this sits behind body copy. Measured on the
-                   * darkest of the seven (`--series-7`, indigo) against
-                   * `--surface-1`: at 6% the card ground moves far enough to be
-                   * seen and not far enough to cost the text any contrast — it
-                   * is still a near-white in light mode and a near-black in
-                   * dark. Raising it is how you get a section nobody can read.
-                   */
-                  "--section-tint": `color-mix(in srgb, var(--series-${s.hue}) 6%, transparent)`,
-                } as CSSProperties
-              }
             >
               {renderSection(s.id, sectionCtx)}
             </div>

@@ -2,196 +2,203 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Icon, type IconName } from "@/components/Icon";
+import { useEffect, useId, useRef } from "react";
+import type { IconName } from "@/components/Icon";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { SignOut } from "@/components/SignOut";
-
-/**
- * The app's primary navigation — a labelled sidebar.
- *
- * ── What this replaces, and why ───────────────────────────────────────
- *
- * Every signed-in page used to carry its destinations as a row of buttons in
- * the header: Users, Audit log, Settings, Add client, Sign out, theme. That
- * row worked at desktop width and wrapped into two ragged lines below it, but
- * the wrapping was the smaller problem. The real one is that a row of buttons
- * cannot show you where you ARE — every destination looked like every other,
- * and the page you were currently on simply was not in the list. You could
- * read the whole header and still not know which of the four pages you had
- * open.
- *
- * A sidebar answers that as a side effect of its shape: the current page is
- * the lime pill, and it is the only lime thing on screen.
- *
- * ── Labels, unlike the rail this also replaced ────────────────────────
- *
- * The client dashboard carried a second navigation: a 72px near-black rail of
- * icon-only destinations, paying for the missing words with tooltips on hover
- * AND focus. That trade is affordable when the list is five fixed items — but
- * the list here mixes destinations of different kinds (a client list, an audit
- * log, settings) where a glyph is a genuinely poor name, and the same page now
- * reaches both sets from one column. So the labels are permanent and the icons
- * are the decoration rather than the other way round; both are `aria-hidden`,
- * and the accessible name comes from the link text itself.
- *
- * ── Active state ──────────────────────────────────────────────────────
- *
- * `aria-current="page"` is what paints the pill — the styling hangs off the
- * accessibility attribute rather than a `className`, so the two cannot drift
- * apart and leave a pill that looks current to a sighted reader and reads as
- * an ordinary link to a screen reader.
- *
- * Matching is prefix-based except where `exact` is set, because `/settings`
- * should stay lit on a sub-route while `/` would otherwise match every page
- * in the app.
- */
+import { VerispendWordmark } from "@/components/VerispendLogo";
+import { PRODUCT_NAME } from "@/lib/brand";
 
 export type NavItem = {
   href: string;
   label: string;
-  icon: IconName;
-  /** Match only this exact path. Set on "/" — a prefix match there lights up
+  /** Kept on the item for callers that still pass one; the design's sidebar is text-only. */
+  icon?: IconName;
+  /** Light only on this exact path. Without it, a "/" item would light on
       every page in the app, since every path begins with a slash. */
   exact?: boolean;
-  /**
-   * The path to highlight on, when `href` is not one.
-   *
-   * 🔴 The dashboard's Report and Present links carry the current date range as
-   * a query string, and `usePathname()` returns the path WITHOUT the query — so
-   * comparing against `href` there never matches and those two items would
-   * simply never light up. Same bug the old rail had, which is why its
-   * `[aria-current]` rule had no effect on any page.
-   */
+  /** Match a different prefix than `href` (the board editor keeps Board lit). */
   match?: string;
-  /** A red dot on the item — a pipe is down and this is where you look. */
+  /** A red dot: this destination needs attention. */
   warn?: boolean;
 };
 
+/** One group of the sidebar: an optional mono heading over its links. */
+export type NavGroup = { heading?: string; items: NavItem[] };
+
+/**
+ * The sidebar, as the Verispend design draws it.
+ *
+ * Top to bottom: the product's wordmark; the agency (or client) the page
+ * belongs to; the destinations in groups, each with a mono heading where the
+ * design has one ("Agency setup", the client's name); and the person signed
+ * in, with the theme switch and Sign out, pinned to the bottom.
+ *
+ * Below `lg` the column lies down into a horizontal strip that scrolls: the
+ * headings drop out and every link sits in one row, and the session controls
+ * ride up beside the wordmark, because the bottom block is hidden at that width
+ * and a phone must still be able to sign out.
+ *
+ * The current page is worked out here, from the path, because a server
+ * component has no pathname to compare against.
+ */
 export function SideNav({
   brandMark,
   brandName,
   brandHref = "/",
-  items,
+  groups,
+  personName,
   roleLabel,
   action,
 }: {
-  /** One character. The agency monogram, or the client's initial. */
-  brandMark: string;
-  brandName: string;
+  /** The context block's tile: the agency's initials. Omit with `brandName`. */
+  brandMark?: string;
+  /** The agency (or client) this page belongs to. Omitted, no context block. */
+  brandName?: string | null;
   brandHref?: string;
-  items: NavItem[];
-  /**
-   * What this session IS — "Agency operator", "Client access".
-   *
-   * 🔴 A role, deliberately, and not a person. The reference design puts a
-   * name and a job title here, and there is no name to put: `SessionPayload`
-   * carries `userId`, `agencyId`, `role` and `slugs`, and the shared-password
-   * bootstrap does not even have a user row behind it. The name would have to
-   * come from a lookup against the users table, which is personal data this
-   * page has no reason to hold — the roll-up renders for client-role users
-   * too. So the slot says what you are signed in AS, which is the thing that
-   * actually changes what you can see on the page, and skips the avatar
-   * rather than drawing an initial for a name nobody supplied.
-   */
+  groups: NavGroup[];
+  /** The signed-in person's name, from `users.name` (the session carries none). */
+  personName?: string | null;
   roleLabel?: string | null;
-  /** A primary action that belongs with the navigation — "Add client". */
   action?: React.ReactNode;
 }) {
   const pathname = usePathname();
+  const isActive = (item: NavItem) => {
+    const target = item.match ?? item.href;
+    return item.exact ? pathname === target : pathname === target || pathname.startsWith(`${target}/`);
+  };
+  /** Prefix for the group headings' ids, which name their lists. */
+  const groupId = useId();
+
+  /*
+   * Below `lg` the links lie in one strip that scrolls sideways, with nothing
+   * on screen saying so. On a client's page the agency's links come first,
+   * so the current page sat 500px or more off a phone's screen. Bring it into
+   * view, as the dashboard tabs do.
+   *
+   * `scrollLeft` on the strip, not `scrollIntoView` on the link: that walks
+   * every scrollable ancestor and would jump the page too. The offset comes
+   * from the two boxes, because the strip is not the link's offsetParent.
+   * Instant on purpose: this runs as the page appears.
+   */
+  const strip = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = strip.current;
+    // At `lg` and up the strip is a column, and nothing scrolls sideways.
+    if (!el || el.scrollWidth <= el.clientWidth) return;
+    const active = el.querySelector<HTMLElement>('[aria-current="page"]');
+    if (!active) return;
+    const a = active.getBoundingClientRect();
+    const left = a.left - el.getBoundingClientRect().left + el.scrollLeft;
+    el.scrollLeft = Math.max(0, left - (el.clientWidth - a.width) / 2);
+  }, [pathname]);
 
   return (
     <nav
       aria-label="Main"
-      className="sidenav flex shrink-0 flex-col gap-1 px-3 py-3 lg:sticky lg:top-5 lg:h-[calc(100vh-40px)] lg:w-[232px] lg:px-4 lg:py-5"
+      className="sidenav flex shrink-0 flex-col gap-3 px-3 py-3 lg:sticky lg:top-0 lg:h-screen lg:w-[244px] lg:gap-5 lg:overflow-y-auto lg:px-3.5 lg:py-5"
     >
-      {/*
-        The brand row. Below `lg` the column lies down into a bar, and the
-        session controls ride up here with it: the identity block at the bottom
-        is `display: none` at that width, so leaving Sign out only down there
-        would mean a phone could not sign out at all. Same <Session/>, rendered
-        in whichever of the two slots is visible — never both at once.
-      */}
-      <div className="mb-2 flex items-center gap-2">
-      <Link
-        href={brandHref}
-        className="flex min-w-0 flex-1 items-center gap-2.5 rounded-[var(--radius-sm)] px-1 py-1"
-      >
-        <span
-          aria-hidden="true"
-          className="grid h-9 w-9 shrink-0 place-items-center rounded-[var(--radius)] text-[14px] font-bold text-white"
-          style={{
-            background: "var(--g-primary)",
-            boxShadow: "var(--shadow-violet)",
-          }}
-        >
-          {brandMark}
-        </span>
-        <span
-          className="truncate text-[15px] font-semibold tracking-[-0.01em]"
-          style={{ color: "var(--text-primary)" }}
-        >
-          {brandName}
-        </span>
-      </Link>
+      <div className="flex items-center gap-2 px-1.5">
+        <Link href="/" className="flex min-w-0 flex-1 items-center" aria-label={`${PRODUCT_NAME}, all clients`}>
+          <VerispendWordmark />
+        </Link>
         <div className="flex items-center gap-2 lg:hidden">
           <Session />
         </div>
       </div>
 
-      <ul className="flex flex-row gap-1 overflow-x-auto lg:flex-col lg:overflow-visible">
-        {items.map((item) => {
-          const target = item.match ?? item.href;
-          const active = item.exact
-            ? pathname === target
-            : pathname === target || pathname.startsWith(`${target}/`);
-          return (
-            <li key={item.href} className="shrink-0 lg:w-full">
-              <Link
-                href={item.href}
-                aria-current={active ? "page" : undefined}
-                className="sidenav-link"
-              >
-                <Icon name={item.icon} size={18} />
-                <span>{item.label}</span>
-                {item.warn && (
-                  <span
-                    role="img"
-                    aria-label={`${item.label} needs attention`}
-                    className="ml-auto h-2 w-2 shrink-0 rounded-full"
-                    style={{ background: "var(--status-critical)" }}
-                  />
-                )}
-              </Link>
-            </li>
-          );
-        })}
-      </ul>
+      {brandName && (
+        <Link
+          href={brandHref}
+          className="hidden min-h-[44px] items-center gap-2.5 rounded-[var(--radius)] border px-2.5 py-2 text-[14px] font-medium transition-colors hover:bg-[var(--surface-1)] lg:flex"
+          style={{ borderColor: "var(--border-control)", color: "var(--text-primary)" }}
+        >
+          <span
+            aria-hidden="true"
+            className="grid h-6 w-6 shrink-0 place-items-center rounded-[var(--radius-xs)] text-[11px] font-bold"
+            style={{ background: "var(--border-strong)", color: "var(--text-primary)" }}
+          >
+            {brandMark}
+          </span>
+          <span className="truncate">{brandName}</span>
+        </Link>
+      )}
+
+      <div ref={strip} className="flex flex-row gap-1 overflow-x-auto lg:flex-col lg:gap-5 lg:overflow-visible">
+        {groups.map((group, g) => (
+          /*
+           * Keyed by position as well as heading: a client's heading is its
+           * name, which can equal a fixed one ("Admin", "Agency setup").
+           *
+           * The heading names its list (`aria-labelledby`), so a screen reader
+           * hears which links are the agency's and which are this client's.
+           * It still does below `lg`, where the heading is hidden: a label
+           * may point at an element that is not displayed.
+           */
+          <div key={`${g}:${group.heading ?? ""}`} className="flex shrink-0 flex-row gap-1 lg:flex-col lg:gap-0">
+            {group.heading && (
+              <p id={`${groupId}-g${g}`} className="sidenav-heading hidden truncate lg:block">
+                {group.heading}
+              </p>
+            )}
+            <ul
+              aria-labelledby={group.heading ? `${groupId}-g${g}` : undefined}
+              className="flex flex-row gap-1 lg:flex-col lg:gap-0.5"
+            >
+              {group.items.map((item) => (
+                <li key={item.href} className="shrink-0 lg:w-full">
+                  <Link
+                    href={item.href}
+                    aria-current={isActive(item) ? "page" : undefined}
+                    className="sidenav-link"
+                  >
+                    <span className="truncate">{item.label}</span>
+                    {item.warn && (
+                      <span
+                        role="img"
+                        aria-label={`${item.label} needs attention`}
+                        className="ml-auto h-2 w-2 shrink-0 rounded-full"
+                        style={{ background: "var(--status-critical)" }}
+                      />
+                    )}
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ))}
+      </div>
 
       {/* Not hidden below `lg`: "Add client" is the one thing an operator opens
           this page to do, and a phone has the same reason to do it. */}
-      {action && <div className="mt-2 lg:mt-3">{action}</div>}
+      {action && <div className="px-1.5">{action}</div>}
 
-      {/* `mt-auto` pins the identity block to the bottom of the column, which
-          is where the reference puts it and where a sign-out is least likely
-          to be hit by accident on the way to somewhere else. */}
-      <div className="mt-auto hidden flex-col gap-2 pt-4 lg:flex">
-        {roleLabel && (
-          <div className="px-1">
+      <div
+        className="mt-auto hidden flex-col gap-3 border-t pt-4 lg:flex"
+        style={{ borderColor: "var(--border)" }}
+      >
+        {(personName || roleLabel) && (
+          <div className="flex min-w-0 items-center gap-2.5 px-1.5">
             <span
-              className="block text-[11px] font-medium tracking-[0.04em] uppercase"
-              style={{ color: "var(--text-faint)" }}
+              aria-hidden="true"
+              className="grid h-8 w-8 shrink-0 place-items-center rounded-full text-[12px] font-semibold"
+              style={{ background: "var(--surface-2)", color: "var(--text-primary)" }}
             >
-              Signed in as
+              {initials(personName ?? roleLabel ?? "")}
             </span>
-            <span
-              className="mt-0.5 block truncate text-[13px] font-semibold"
-              style={{ color: "var(--text-primary)" }}
-            >
-              {roleLabel}
+            <span className="min-w-0">
+              <span className="block truncate text-[13px] font-semibold" style={{ color: "var(--text-primary)" }}>
+                {personName ?? roleLabel}
+              </span>
+              {personName && roleLabel && (
+                <span className="block truncate text-[12px]" style={{ color: "var(--text-muted)" }}>
+                  {roleLabel}
+                </span>
+              )}
             </span>
           </div>
         )}
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 px-1.5">
           <Session />
         </div>
       </div>
@@ -199,11 +206,19 @@ export function SideNav({
   );
 }
 
+/** Up to two initials, from a name or an email's local part. */
+function initials(name: string): string {
+  const base = name.includes("@") ? name.split("@")[0].replace(/[._-]+/g, " ") : name;
+  const parts = base.trim().split(/\s+/).filter(Boolean);
+  const two = parts.length > 1 ? parts[0][0] + parts[parts.length - 1][0] : (parts[0] ?? "").slice(0, 2);
+  return two.toUpperCase() || "•";
+}
+
 /**
- * Defined once and placed twice — in the brand row below `lg`, in the identity
- * block above it — because exactly one of those two slots is ever displayed.
- * The hidden one is `display: none`, so it is out of the accessibility tree
- * too and a screen reader never meets two Sign out buttons.
+ * Defined once and placed twice — in the wordmark row below `lg`, in the
+ * identity block above it — because exactly one of those two slots is ever
+ * displayed. The hidden one is `display: none`, so it is out of the
+ * accessibility tree too and a screen reader never meets two Sign out buttons.
  */
 function Session() {
   return (

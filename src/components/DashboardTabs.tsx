@@ -141,7 +141,7 @@ export function DashboardTabs({
       className="tab-strip -mx-1 max-w-full overflow-x-auto px-1 py-0.5"
       style={{ scrollbarWidth: "none" }}
     >
-      <div className="segmented">
+      <div className="tabs">
         {groups.map((g) => (
           <Link
             key={g.id}

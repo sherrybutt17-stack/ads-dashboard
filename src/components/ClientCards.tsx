@@ -194,7 +194,7 @@ export function ClientCards({
          */
         <section
           key={g.key}
-          className="section-band"
+          className="section-band section-band-mark"
           style={
             {
               "--section-band": `var(${g.hue})`,

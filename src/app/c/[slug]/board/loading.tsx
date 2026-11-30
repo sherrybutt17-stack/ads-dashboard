@@ -25,13 +25,13 @@ const CELLS: Array<{ x: number; y: number; w: number; h: number }> = [
 export default function Loading() {
   return (
     <div
-      className="flex min-h-full flex-1 flex-col gap-3 lg:flex-row lg:gap-5 lg:p-5"
+      className="flex min-h-full flex-1 flex-col lg:flex-row"
       aria-busy="true"
       aria-live="polite"
     >
       <span className="sr-only">Loading board…</span>
 
-      <div className="sidenav flex shrink-0 flex-col gap-1 px-3 py-3 lg:sticky lg:top-5 lg:h-[calc(100vh-40px)] lg:w-[232px] lg:px-4 lg:py-5">
+      <div className="sidenav flex shrink-0 flex-col gap-1 px-3 py-3 lg:sticky lg:top-0 lg:h-screen lg:w-[244px] lg:px-3.5 lg:py-5">
         <div className="mb-2 flex items-center gap-2.5 px-1 py-1">
           <div
             className="h-9 w-9 shrink-0 rounded-[var(--radius)]"

@@ -225,7 +225,18 @@ export async function ReportDocument({
   } as CSSProperties;
 
   return (
-    <div style={accentVars}>
+    /*
+     * `paper`: always the light theme, as the PDF is, and the board's share
+     * link already is (see `.paper` in globals.css). Without it a reader with
+     * no stored theme gets the app's dark default, and a client opening an
+     * emailed report would see it on black while the PDF of it is white.
+     *
+     * The accent is set on this same element, so `var(--violet-500)` resolves
+     * against the light tokens. Block flow, not a flex column: the toolbar and
+     * <main> centre with auto margins and would shrink to fit in a column.
+     * `flex-1` lets the light ground fill body's flex column on a short report.
+     */
+    <div className="paper flex-1" style={{ ...accentVars, background: "var(--surface-page)" }}>
       {toolbar}
       <main
         className="mx-auto flex flex-col gap-5 px-4 py-8"
@@ -242,11 +253,7 @@ export async function ReportDocument({
           ) : (
             <div
               aria-hidden="true"
-              className="flex h-12 w-12 shrink-0 items-center justify-center rounded-[var(--radius)] text-[19px] font-bold text-white"
-              style={{
-                background:
-                  "linear-gradient(135deg, var(--accent) 0%, color-mix(in srgb, var(--accent) 50%, #0d1b30) 100%)",
-              }}
+              className="flex h-12 w-12 shrink-0 items-center justify-center rounded-[var(--radius)] text-[19px] font-bold accent-fill"
             >
               {brandName.trim().charAt(0).toUpperCase() || "•"}
             </div>

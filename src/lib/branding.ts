@@ -1,4 +1,4 @@
-import { accentForClient, type Accent } from "./accent";
+import type { Accent } from "./accent";
 
 /**
  * Per-client branding — the client's own mark on their own report.
@@ -166,17 +166,24 @@ export function isValidHexColor(input: string | null | undefined): boolean {
 }
 
 /**
- * The accent to render for a client: their brand colour, or the generated one.
- *
- * Unconfigured falls back to `accentForClient`, pixel-identical to today — so
- * shipping this changes nothing for any client who has not set a colour.
+ * The house accent: Verispend blue, as a reference rather than a hex, so it
+ * follows the theme (#2563EB light, #5E9DFF dark) wherever it is written inline.
  */
-export function accentFor(clientId: string, branding: ClientBranding): Accent {
+export const HOUSE_ACCENT: Accent = { color: "var(--violet-500)", glow: "0 0 #0000" };
+
+/**
+ * The accent to render for a client: their brand colour, or the house blue.
+ *
+ * Verispend (Dec 2026) wears one blue everywhere, as the design does, so a
+ * client without a brand colour applied to the dashboard gets the house accent.
+ * The generated per-client hues (`accentForClient`) are no longer used here.
+ */
+export function accentFor(_clientId: string, branding: ClientBranding): Accent {
   if (!branding.brandColor || !branding.appliesToDashboard) {
-    return accentForClient(clientId);
+    return HOUSE_ACCENT;
   }
   const rgb = parseHex(branding.brandColor);
-  if (!rgb) return accentForClient(clientId);
+  if (!rgb) return HOUSE_ACCENT;
   return {
     color: branding.brandColor,
     // Matched to the generated accents' glow shape so a branded client's hero
@@ -290,10 +297,9 @@ export function contrastRatio(a: string, b: string): number | null {
  * The two page backgrounds a brand colour has to survive.
  *
  * These track `--surface-1` in each theme and must be updated with it. The dark
- * value moved from `#0a0b0f` to `#1c1c26` with the redesign — a lighter card
- * makes dark the HARDER of the two targets for a mid-toned hue, so the band
- * this feeds genuinely shifts. Leaving a stale value here does not throw; it
- * silently bands every client's colour against a surface that no longer exists.
+ * value moved from `#1c1c26` to Verispend's `#12161F` (Dec 2026). Leaving a
+ * stale value here does not throw; it silently bands every client's colour
+ * against a surface that no longer exists.
  */
 export const SURFACE_LIGHT = "#ffffff";
-export const SURFACE_DARK = "#1c1c26";
+export const SURFACE_DARK = "#12161F";

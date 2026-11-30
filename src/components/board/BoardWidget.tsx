@@ -214,10 +214,19 @@ export function BoardWidget({
     return (
       <div className="card flex h-full items-center justify-center p-4">
         {live.src ? (
-          // Same reason as the dashboard header: a per-tenant, access-controlled
-          // route whose bytes change on upload.
+          // `.logo-plate` so a dark logo still reads on the dark theme's card;
+          // borderless, because on a document's white card the plate is meant
+          // to disappear, not to frame the logo in the PDF.
+          //
+          // A plain <img> for the dashboard header's reason: a per-tenant,
+          // access-controlled route whose bytes change on upload.
           // eslint-disable-next-line @next/next/no-img-element
-          <img src={live.src} alt={live.name} className="max-h-full max-w-full object-contain" />
+          <img
+            src={live.src}
+            alt={live.name}
+            className="logo-plate max-h-full max-w-full object-contain"
+            style={{ borderColor: "transparent" }}
+          />
         ) : (
           <span className="text-center text-[18px] font-semibold" style={{ color: "var(--text-primary)" }}>
             {live.name}

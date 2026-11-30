@@ -37,11 +37,7 @@ export function PublicPage({
           >
             <span
               aria-hidden="true"
-              className="flex h-8 w-8 items-center justify-center rounded-[var(--radius)] text-[13px] font-bold text-white"
-              style={{
-                background: "var(--g-primary)",
-                boxShadow: "var(--shadow-violet)",
-              }}
+              className="accent-fill flex h-8 w-8 items-center justify-center rounded-[var(--radius)] text-[13px] font-bold"
             >
               ◆
             </span>

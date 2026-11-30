@@ -613,21 +613,22 @@ describe("source rules", () => {
   });
 
   it("🔴 the sidebar adds Billing only behind the billing gate, and only for agency logins", () => {
-    const src = strip(read("src", "components", "AgencyShell.tsx"));
+    // The sidebar's destinations live in one module, shared by every page that shows it.
+    const src = strip(read("src", "lib", "nav-groups.ts"));
     expect(src.match(/href: "\/billing"/g)).toHaveLength(1);
     const helper = src.slice(src.indexOf("async function billingNavItem("));
     expect(helper).toContain("await billingGateForSession(session)");
     expect(helper).toContain('if (gate.kind === "exempt") return null;');
     expect(helper.indexOf('if (gate.kind === "exempt") return null;')).toBeLessThan(helper.indexOf('href: "/billing"'));
     expect(src).toContain('const billingItem = !platform && staff && session?.role === "agency" ? await billingNavItem(session) : null;');
-    // Between Support and Settings in the agency branch, and nowhere in the platform team's.
-    const agencyBranch = src.slice(src.indexOf('{ href: "/support", label: "Support", icon: "help" }'));
-    expect(agencyBranch.indexOf("...(billingItem ? [billingItem] : [])")).toBeGreaterThan(-1);
-    expect(agencyBranch.indexOf("...(billingItem ? [billingItem] : [])")).toBeLessThan(
-      agencyBranch.indexOf('{ href: "/settings", label: "Settings", icon: "settings" }'),
-    );
-    const platformBranch = src.slice(src.indexOf("const items: NavItem[] = platform"), src.indexOf("clientsItem,\n        ...(staff"));
+    // In the agency's main group, and nowhere in the platform team's.
+    const platformBranch = src.slice(src.indexOf("if (platform) {"), src.indexOf("if (!staff) return"));
     expect(platformBranch).not.toContain("billingItem");
+    const agencyBranch = src.slice(src.indexOf("if (!staff) return"));
+    expect(agencyBranch).toContain("...(billingItem ? [billingItem] : [])");
+    // Both shells take their destinations from it rather than building their own.
+    expect(strip(read("src", "components", "AgencyShell.tsx"))).toContain("agencyNavGroups(session)");
+    expect(strip(read("src", "components", "ClientSideNav.tsx"))).toContain("agencyNavGroups(session)");
   });
 
   it("🔴 the home page gates right after the session, and changes nothing for an exempt agency", () => {

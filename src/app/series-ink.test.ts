@@ -246,12 +246,16 @@ describe("series ink ramp", () => {
      * second ramp really has become dead weight and should go, but that is a
      * decision someone makes on purpose, not a thing that drifts.
      */
+    // Verispend (Dec 2026): the warm, green and sky marks fail as text on white
+    // (orange 3.9, green 3.0, amber 4.0, sky 3.7); blue, violet, pink and red
+    // happen to read. Four is the measured count; three is the line below which
+    // this ramp should be reconsidered on purpose.
     const light = SCOPES[0].vars;
     const failing = N.filter((n) => contrast(light[`--series-${n}`], light["--surface-1"]) < FLOOR);
     expect(
       failing.length,
-      `only ${8 - failing.length} of 8 mark colours are unreadable as text on ` +
+      `only ${failing.length} of 8 mark colours are unreadable as text on ` +
         `--surface-1; if that is now zero, --series-N-ink has no reason to exist`,
-    ).toBeGreaterThanOrEqual(5);
+    ).toBeGreaterThanOrEqual(3);
   });
 });

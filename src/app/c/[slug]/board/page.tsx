@@ -113,7 +113,7 @@ export default async function ClientBoardPage({
 
   return (
     <div
-      className="flex min-h-full flex-1 flex-col gap-3 lg:flex-row lg:gap-5 lg:p-5"
+      className="flex min-h-full flex-1 flex-col lg:flex-row"
       style={accentVars}
     >
       <ClientSideNav
@@ -139,18 +139,13 @@ export default async function ClientBoardPage({
                 <img
                   src={`/api/c/${slug}/branding/logo?v=${branding.logoVersion}`}
                   alt={brandName}
-                  className="h-9 w-auto max-w-[160px] shrink-0 object-contain"
+                  /* `.logo-plate`: the white the logo was drawn for, in both themes. */
+                  className="logo-plate h-10 w-auto max-w-[160px] shrink-0 object-contain"
                 />
               ) : (
                 <div
                   aria-hidden="true"
-                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[var(--radius)] text-[15px] font-bold text-white"
-                  style={{
-                    background:
-                      "linear-gradient(135deg, var(--accent) 0%, color-mix(in srgb, var(--accent) 50%, #0d1b30) 100%)",
-                    boxShadow:
-                      "0 2px 10px -2px color-mix(in srgb, var(--accent) 55%, transparent), inset 0 1px 0 rgba(255,255,255,0.25)",
-                  }}
+                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[var(--radius)] text-[15px] font-bold accent-fill"
                 >
                   {brandName.trim().charAt(0).toUpperCase() || "•"}
                 </div>

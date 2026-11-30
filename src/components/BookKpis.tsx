@@ -103,8 +103,8 @@ function Kpi({
 }) {
   return (
     <div
-      className="rounded-[var(--radius-lg)] p-4"
-      style={{ background: `var(${tint})` }}
+      className="rounded-[var(--radius-xl)] border p-4"
+      style={{ background: `var(${tint})`, borderColor: "var(--border)" }}
     >
       <div className="flex items-center gap-2">
         <span
@@ -120,15 +120,15 @@ function Kpi({
           <Icon name={icon} size={13} />
         </span>
         <span
-          className="text-[12px] font-medium"
-          style={{ color: "var(--text-secondary)" }}
+          className="font-data text-[11px] font-medium tracking-[0.12em] uppercase"
+          style={{ color: "var(--text-muted)" }}
         >
           {label}
         </span>
       </div>
 
       <div
-        className="mt-3 text-[26px] leading-none font-semibold tracking-[-0.02em] tabular-nums"
+        className="font-data mt-3 text-[26px] leading-none font-semibold tracking-[-0.01em] tabular-nums"
         style={{ color: "var(--text-primary)" }}
       >
         {value}

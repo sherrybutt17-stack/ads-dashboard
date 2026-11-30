@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { VerispendMark } from "@/components/VerispendLogo";
 import { redirect } from "next/navigation";
 import { getSessionUser, isAgencyOperator } from "@/lib/auth";
 import type { SessionPayload } from "@/lib/session";
@@ -77,13 +78,7 @@ export default async function ChoosePlanPage({
       <header className="glass-bar sticky top-0 z-20">
         <div className="mx-auto flex w-full max-w-[1040px] items-center justify-between gap-3 px-4 py-3 sm:px-6">
           <div className="flex min-w-0 items-center gap-2.5">
-            <span
-              aria-hidden="true"
-              className="grid h-8 w-8 shrink-0 place-items-center rounded-[var(--radius-sm)] text-[13px] font-bold text-white"
-              style={{ background: "var(--g-primary)", boxShadow: "var(--shadow-violet)" }}
-            >
-              ◆
-            </span>
+            <VerispendMark size={22} />
             <span className="truncate text-[15px] font-semibold tracking-[-0.01em]" style={{ color: "var(--text-primary)" }}>
               {agencyName}
             </span>
@@ -91,7 +86,7 @@ export default async function ChoosePlanPage({
           <div className="flex shrink-0 items-center gap-2 sm:gap-3">
             <Link href="/support/new" className="text-[13px] font-medium whitespace-nowrap" style={{ color: "var(--text-secondary)" }}>
               <span className="hidden md:inline">Not sure which plan? </span>
-              <span style={{ color: "var(--accent)" }}>Talk to us</span>
+              <span style={{ color: "var(--violet-600)" }}>Talk to us</span>
             </Link>
             <SignOut />
             <ThemeToggle />

@@ -1,11 +1,8 @@
 import { AppShell } from "@/components/AppShell";
-import { SideNav, type NavItem } from "@/components/SideNav";
+import { SideNav } from "@/components/SideNav";
 import type { SessionPayload } from "@/lib/session";
-import { isAgencyOperator, isSuperadmin } from "@/lib/auth";
-import { roleLabel } from "@/lib/roles";
-import { ROLE_INFO, effectivePlatformRole, platformCan } from "@/lib/platform-roles";
 import { mayRunOwnAgency } from "@/lib/user-access";
-import { billingGateForSession, type BillingGate } from "@/lib/verispend/access";
+import { agencyNavGroups, personNameFor, sessionRoleLabel } from "@/lib/nav-groups";
 import { PRODUCT_NAME } from "@/lib/brand";
 
 /**
@@ -52,77 +49,25 @@ export async function AgencyShell({
   action?: React.ReactNode;
   children: React.ReactNode;
 }) {
-  const staff = isAgencyOperator(session);
   const ownAgency = mayRunOwnAgency(session);
   const name = brandName?.trim() || PRODUCT_NAME;
-  const platformRole = effectivePlatformRole(session);
-  const platform = isSuperadmin(session);
-  // Agency logins only: the platform team's branch below never gets the item.
-  const billingItem = !platform && staff && session?.role === "agency" ? await billingNavItem(session) : null;
-
-  const clientsItem: NavItem = {
-    href: "/",
-    // Exact: every path in the app starts with a slash, so a prefix match
-    // here would light this pill up on every page at once.
-    exact: true,
-    label: staff ? "Clients" : "Dashboards",
-    icon: "grid",
-  };
-
+  const [groups, personName] = await Promise.all([agencyNavGroups(session), personNameFor(session)]);
   /*
-   * Platform team: one link per page their role can open (`platform-roles.ts`).
-   * Every page re-checks; this only stops offering doors that are locked.
-   * The order is the one `platformLandingPath` walks to find a start page.
+   * The context block names the agency the page belongs to. On the team's own
+   * pages ("Verispend admin") the sidebar's Admin heading already says so, and
+   * a tile reading "VA" would only repeat the wordmark above it.
    */
-  const items: NavItem[] = platform
-    ? [
-        ...(platformCan(session, "clients.view") ? [clientsItem] : []),
-        ...(platformCan(session, "agencies.view")
-          ? [{ href: "/agencies", label: "Agencies", icon: "layers" } as NavItem]
-          : []),
-        ...(platformCan(session, "integrations.view")
-          ? [{ href: "/integrations", label: "Integrations", icon: "plug" } as NavItem]
-          : []),
-        ...(platformCan(session, "support.view")
-          ? [{ href: "/support", label: "Support inbox", icon: "help" } as NavItem]
-          : []),
-        { href: "/team", label: "Team & roles", icon: "lock" },
-        ...(platformCan(session, "audit.view")
-          ? [{ href: "/audit", label: "Audit log", icon: "shield" } as NavItem]
-          : []),
-        ...(ownAgency
-          ? ([
-              { href: "/users", label: "Users", icon: "users" },
-              { href: "/settings", label: "Settings", icon: "settings" },
-            ] as NavItem[])
-          : []),
-      ]
-    : [
-        clientsItem,
-        ...(staff
-          ? ([
-              { href: "/users", label: "Users", icon: "users" },
-              { href: "/audit", label: "Audit log", icon: "shield" },
-              { href: "/support", label: "Support", icon: "help" },
-              ...(billingItem ? [billingItem] : []),
-              { href: "/settings", label: "Settings", icon: "settings" },
-            ] as NavItem[])
-          : []),
-      ];
+  const context = name === `${PRODUCT_NAME} admin` || name === PRODUCT_NAME ? null : name;
 
   return (
     <AppShell
       nav={
         <SideNav
-          brandMark="◆"
-          brandName={name}
-          items={items}
-          /*
-           * A platform login reads its team role ("Superadmin" for one with no
-           * stored role). One whose role this code does not know is never
-           * signed in (`getSessionUser`), and is not labelled as anything.
-           */
-          roleLabel={platform ? (platformRole ? ROLE_INFO[platformRole].label : null) : roleLabel(session?.role)}
+          brandMark={initialsOf(name)}
+          brandName={context}
+          groups={groups}
+          personName={personName}
+          roleLabel={sessionRoleLabel(session)}
           action={ownAgency ? action : undefined}
         />
       }
@@ -132,23 +77,9 @@ export async function AgencyShell({
   );
 }
 
-/** Statuses that put the red dot on Billing: a payment problem, or dashboards switched off. */
-const BILLING_WARN: ReadonlySet<string> = new Set(["past_due", "unpaid", "paused"]);
-
-/**
- * The Billing item, or null — and null for every agency that is not on the
- * self-serve plans. `billingGateForSession` is cached per request, so the page
- * that rendered this shell and the shell share one lookup.
- */
-async function billingNavItem(session: SessionPayload): Promise<NavItem | null> {
-  let gate: BillingGate;
-  try {
-    gate = await billingGateForSession(session);
-  } catch {
-    // Contractually never thrown; a billing fault must not cost anyone their sidebar.
-    return null;
-  }
-  if (gate.kind === "exempt") return null;
-  const warn = gate.kind === "blocked" || (gate.kind === "ok" && BILLING_WARN.has(gate.status));
-  return { href: "/billing", label: "Billing", icon: "card", warn };
+/** Up to two initials for the agency tile: "Growth Guild" → "GG". */
+function initialsOf(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  const two = parts.length > 1 ? parts[0][0] + parts[1][0] : (parts[0] ?? "").slice(0, 2);
+  return two.toUpperCase() || "•";
 }

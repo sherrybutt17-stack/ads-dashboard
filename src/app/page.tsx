@@ -320,15 +320,13 @@ function EmptyState({
    */
   return (
     <div className="card-hero flex flex-col items-start gap-1 px-8 py-10 sm:px-10">
-      <span className="eyebrow" style={{ color: "rgba(255,255,255,0.72)" }}>
-        Get started
-      </span>
-      <h2 className="text-[24px] leading-tight font-semibold tracking-[-0.02em]">
+      <span className="eyebrow">Get started</span>
+      <h2 className="text-[24px] leading-tight font-bold tracking-[-0.02em]" style={{ color: "var(--text-primary)" }}>
         No clients yet
       </h2>
       <p
         className="mt-2 max-w-[52ch] text-sm leading-relaxed"
-        style={{ color: "rgba(255,255,255,0.82)" }}
+        style={{ color: "var(--text-secondary)" }}
       >
         Add your first client to connect their GoHighLevel sub-account and Meta
         ad account. The setup wizard verifies each connection before saving it.
