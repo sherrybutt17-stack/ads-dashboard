@@ -92,6 +92,56 @@ describe("sessionMaySeeClient", () => {
 });
 
 /* ------------------------------------------------------------------ *
+ * The platform team, by role (`platform-roles.ts`)
+ * ------------------------------------------------------------------ */
+
+describe("sessionMaySeeClient — platform roles", () => {
+  /** A platform login, its home agency A, with a stored role (or none). */
+  const member = (platformRole: unknown, platformAgencyIds: string[] = []) =>
+    session({
+      role: "superadmin",
+      platformRole: platformRole as SessionPayload["platformRole"],
+      platformAgencyIds,
+    });
+  const sees = (s: SessionPayload) => [ours, theirs].filter((c) => sessionMaySeeClient(s, c)).map((c) => c.slug);
+
+  it("🔴 a superadmin with no stored role sees every agency", () => {
+    // No stored role is a SUPERADMIN: every login from before roles keeps all of it.
+    expect(sees(member(null))).toEqual(["acme", "rival"]);
+    expect(sees(member(undefined))).toEqual(["acme", "rival"]);
+    expect(sees(member("superadmin"))).toEqual(["acme", "rival"]);
+  });
+
+  it("legacy staff, with no stored role, sees every agency too", () => {
+    expect(sees(session({ role: "staff" }))).toEqual(["acme", "rival"]);
+  });
+
+  it("admin, support lead and engineer work across every agency", () => {
+    for (const role of ["admin", "support_lead", "engineer"]) {
+      expect(sees(member(role)), role).toEqual(["acme", "rival"]);
+    }
+  });
+
+  it("🔴 a support agent sees only the agencies it is assigned to", () => {
+    expect(sees(member("support_agent", [B]))).toEqual(["rival"]);
+    // Its own home agency is not one of them unless assigned.
+    expect(sessionMaySeeClient(member("support_agent", [B]), ours)).toBe(false);
+    expect(sees(member("onboarding_specialist", [A, B]))).toEqual(["acme", "rival"]);
+  });
+
+  it("🔴 an assigned role with no agencies sees nothing", () => {
+    expect(sees(member("support_agent", []))).toEqual([]);
+    expect(sees(member("onboarding_specialist"))).toEqual([]);
+  });
+
+  it("🔴 a stored role this code does not know sees nothing — not everything", () => {
+    // `owner` from an earlier draft, or a hand edit: never read as a powerful role.
+    expect(sees(member("owner"))).toEqual([]);
+    expect(sees(member("billing_finance", [A, B]))).toEqual([]);
+  });
+});
+
+/* ------------------------------------------------------------------ *
  * The escape hatch, and who is allowed through it
  * ------------------------------------------------------------------ */
 

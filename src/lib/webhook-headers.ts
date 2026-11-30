@@ -1,3 +1,5 @@
+import { REQUEST_METHOD_HEADER, REQUEST_PATH_HEADER } from "./request-stamp";
+
 /**
  * What a stored webhook event keeps of its request headers.
  *
@@ -8,6 +10,10 @@
  * business sitting in a table, and they were most of every stored event —
  * ~170 MB of a 1 GB database on 27 Oct 2026.
  *
+ * Nor our proxy's own method-and-path stamp (`request-stamp.ts`), which it puts
+ * on every request: 🔴 the path of `/api/webhooks/crm/[token]` IS the client's
+ * webhook secret, and it must not be copied into every stored event.
+ *
  * Nothing reads them back. The one stored header anything reads is our own
  * `__signature` mark (the install flow, `lib/ghl/oauth.ts`), and GHL's
  * signature headers stay.
@@ -15,7 +21,7 @@
 export function headersToStore(headers: Headers): Record<string, string> {
   const kept: Record<string, string> = {};
   headers.forEach((v, k) => {
-    if (isPlatformHeader(k)) return;
+    if (isPlatformHeader(k) || isRequestStamp(k)) return;
     // Skip hop-by-hop noise; keep anything that helps diagnose a sender.
     if (k.startsWith("x-") || k === "content-type" || k === "user-agent") {
       kept[k] = v;
@@ -27,6 +33,12 @@ export function headersToStore(headers: Headers): Record<string, string> {
 /** Vercel's own headers. The SQL below matches the same names: `LIKE 'x-vercel-%'`. */
 export function isPlatformHeader(name: string): boolean {
   return name.toLowerCase().startsWith("x-vercel-");
+}
+
+/** The method and path our proxy stamps on every request it lets through. */
+function isRequestStamp(name: string): boolean {
+  const n = name.toLowerCase();
+  return n === REQUEST_METHOD_HEADER || n === REQUEST_PATH_HEADER;
 }
 
 /*

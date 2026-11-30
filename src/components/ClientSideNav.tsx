@@ -1,5 +1,6 @@
 import { SideNav, type NavItem } from "@/components/SideNav";
 import { roleLabel } from "@/lib/roles";
+import { ROLE_INFO, effectivePlatformRole, isPlatformLogin } from "@/lib/platform-roles";
 import type { SessionPayload } from "@/lib/session";
 
 /**
@@ -105,7 +106,19 @@ export function ClientSideNav({
       brandName={brandName}
       brandHref={`/c/${slug}`}
       items={items}
-      roleLabel={roleLabel(session?.role)}
+      /*
+       * A platform login reads its team role, as in AgencyShell: a support
+       * agent must not be told they are signed in as "Superadmin" just because
+       * every team login is stored with that login role.
+       */
+      roleLabel={
+        isPlatformLogin(session)
+          ? (() => {
+              const r = effectivePlatformRole(session);
+              return r ? ROLE_INFO[r].label : null;
+            })()
+          : roleLabel(session?.role)
+      }
     />
   );
 }

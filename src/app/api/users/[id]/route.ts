@@ -3,6 +3,8 @@ import { z } from "zod";
 import { setUserStatus, setUserClients, deleteUser } from "@/lib/users";
 import { requireUser } from "@/lib/user-access";
 import * as audit from "@/lib/audit";
+import { isPlatformLogin } from "@/lib/platform-roles";
+import { removeMember, teamActor, updateMember } from "@/lib/team";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -60,6 +62,22 @@ export async function PATCH(
     );
   }
 
+  /*
+   * 🔴 A platform-team login goes through the Team rules, not around them:
+   * `updateMember` applies the ladder under row locks and refuses to disable
+   * the last active superadmin, then records team.disable / team.enable with
+   * who did it. A team login has no client list to set.
+   */
+  if (isPlatformLogin(user)) {
+    if (d.clientIds) {
+      return NextResponse.json({ error: "A team login has no client list. Use Team & roles." }, { status: 400 });
+    }
+    if (!d.status) return NextResponse.json({ ok: true });
+    const result = await updateMember(got.session, id, { status: d.status }, audit.requestContext(req));
+    if (!result.ok) return NextResponse.json({ error: result.error }, { status: result.status });
+    return NextResponse.json({ ok: true });
+  }
+
   if (d.status) {
     await setUserStatus(id, d.status);
     changed.push(`status=${d.status}`);
@@ -76,7 +94,7 @@ export async function PATCH(
     // The target's agency, not the caller's: a superadmin acting on an
     // agency's user files the entry under that agency, where it is relevant.
     agencyId: user.agencyId,
-    metadata: { email: user.email, changed },
+    metadata: { email: user.email, role: user.role, changed, ...(await teamActor(got.session)) },
     ...audit.requestContext(req),
   });
   return NextResponse.json({ ok: true });
@@ -99,13 +117,20 @@ export async function DELETE(
     );
   }
 
+  // A platform-team login: the Team rules again, including "never the last superadmin".
+  if (isPlatformLogin(user)) {
+    const result = await removeMember(got.session, id, audit.requestContext(req));
+    if (!result.ok) return NextResponse.json({ error: result.error }, { status: result.status });
+    return NextResponse.json({ ok: true });
+  }
+
   await deleteUser(id);
   void audit.record({
     action: "user.delete",
     targetType: "user",
     targetId: id,
     agencyId: user.agencyId,
-    metadata: { email: user.email },
+    metadata: { email: user.email, role: user.role, ...(await teamActor(got.session)) },
     ...audit.requestContext(req),
   });
   return NextResponse.json({ ok: true });

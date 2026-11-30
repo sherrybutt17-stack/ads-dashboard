@@ -125,6 +125,27 @@ sequence:
   name), but adding a domain fails until the table exists. Needs
   `RESEND_AGENCY_API_KEY` — a **Full access** Resend key — in the environment;
   without it the tab says custom domains aren't available.
+- **`0036_support_tickets.sql`** — the `support_tickets` and `support_messages`
+  tables behind an agency's **Support** page and the platform team's **Support
+  inbox**. Ticket numbers start at #1001. 🔴 **Apply this BEFORE deploying the
+  code that reads it** — both pages read these tables on load.
+- **`0037_platform_roles_two_step.sql`** — platform team roles
+  (`users.platform_role`, `platform_member_agencies`) and emailed sign-in codes
+  (`login_challenges`, `users.two_step_at`). 🔴 **Apply this BEFORE deploying
+  the code that reads it**: every signed-in request reads `users.platform_role`,
+  and every sign-in writes `login_challenges`. No existing login gets a role,
+  and no role stored means Superadmin (§3), so nobody loses access. Run the file
+  itself, not only `db:push`: it also adds `users_platform_role_check`, which
+  makes the database refuse any role outside the list. If `db:push` ever offers
+  to drop that constraint, say no. 🔴 **To undo it, follow the steps in the
+  file's header, in order.** The previous code treats every team login as a
+  full Superadmin, so restricted members have to be disabled before it goes
+  back.
+
+0036 and 0037 are safe to re-run, and each is tested against a real Postgres
+(`src/db/support-tickets-migration.test.ts`,
+`src/db/platform-roles-migration.test.ts` — the second also runs over an
+earlier draft of 0037).
 
 The ordered three are guarded and safe to re-run, deliberately with no wrapping
 transaction: a half-applied migration you can simply run again is worth more
@@ -399,34 +420,108 @@ localhost.
 
 ### First logins — invite yourself first
 
-Nobody types a password for anyone else. **Users → Invite someone** makes the
-login and produces a one-time link; the person opens it and chooses their own
-password. The link is emailed when email works (§5d), and is always shown on
+Nobody types a password for anyone else. **Users → Invite someone** (for the
+platform team, **Team & roles → Invite team member**) makes the login and
+produces a one-time link; the person opens it and chooses their own password.
+The link is emailed when email works (§5d), and is always shown on
 screen with a **Copy link** button, so invites work before the sending domain
 is verified — paste it into WhatsApp or Slack yourself.
 
 1. Sign in with the shared password (blank email).
-2. Open **Users**, invite **yourself** as **Superadmin**, copy the link.
-3. Open the link, choose your password, then sign in with your email.
+2. Open **Team & roles** → **Invite team member**, invite **yourself** as
+   **Superadmin**, copy the link.
+3. Open the link, choose your password, then sign in with your email and the
+   code emailed to you (see *Sign-in codes* below).
    **From this moment the shared password stops working.** It closes the
-   first time someone on the team — a Superadmin, or an Agency login of this
-   agency — has set up their own login. Sending an invite does not close it,
-   and neither does a client setting up theirs, so a lost link or a client who
-   is quicker than you never locks you out.
-4. Invite the rest of the team the same way, then each client as **Client**,
-   ticking the dashboards they may see.
+   first time someone on the team — anyone on the platform team, or an Agency
+   login of this agency — has set up their own login. Sending an invite does
+   not close it, and neither does a client setting up theirs, so a lost link or
+   a client who is quicker than you never locks you out.
+4. Invite the rest of the platform team the same way. Then invite each client
+   from **Users** as **Client**, ticking the dashboards they may see.
 
 | Role | Sees |
 |---|---|
 | Client | Only the dashboards ticked for them. No setup. |
 | Agency | The whole agency: every client, setup, connections, client logins. |
-| Superadmin | Everything on the deployment, every agency, plus the audit log. |
+| Platform team | Every agency, as far as their team role allows (below). |
 
 Invite links work once and expire after **7 days**; **New invite link** on a
 waiting login replaces it and kills the old one. For someone already set up,
 **Send password link** sends a 24-hour link to choose a new password; their
 current password keeps working until they use it. Nobody can disable or remove
 their own login, and an Agency login cannot manage a Superadmin.
+
+### Sign-in codes
+
+Every personal login has a second step now: after the password, a 6-digit
+code is emailed to the login's own address. A code works once and expires
+after 10 minutes.
+
+- 🔴 **Set up email before you deploy this.** Codes go out through the same
+  email account as invites and reports: `RESEND_API_KEY` and `REPORT_FROM`
+  (§5d).
+- **If the code email can't be sent because email is broken** (email isn't set
+  up, the provider refuses the key or sender, the provider is down, or the
+  request fails or times out), the person is signed in with their password
+  only, so an email problem never locks anyone out. That sign-in lasts **12
+  hours**, not 30 days, so the next one passes a code once email works again.
+  The audit log records each one: an `auth.login` row with `twoStep: false` and
+  `twoStepSkipped` set to `email_not_configured` or `email_failed`. If you see
+  these, fix email. Until you do, a password alone is enough to get in.
+- **If the provider is only busy** (it answers "too many requests" twice: its
+  per-second limit, not a used-up quota), the
+  person is asked to try again in a minute and is **not** signed in — a burst
+  of mail can be caused on purpose, so it must never stand in for the code.
+  Recorded as `auth.code_failed` with reason `email_busy`.
+- **If the email account's daily or monthly sending quota is used up**, the
+  person is told codes can't be emailed right now and is **not** signed in
+  either — sign-ups and password resets can burn a quota on purpose. Recorded
+  as `auth.code_failed` with reason `email_quota`. Until the quota resets
+  (midnight UTC for a daily one), only the shared password gets in, so check
+  that the Resend plan behind `RESEND_API_KEY` has room for every report,
+  invite and sign-in code.
+- **The shared password doesn't use a code.** It signs in as the account named
+  in `DASHBOARD_BOOTSTRAP_EMAIL`, or as nobody on a first run (see above).
+- **Team & roles** shows which team logins have used a code at least once
+  (the *Two-step* column).
+
+Limits, per login, so nobody can flood the email account or guess a code:
+
+- **At most 5 code emails in 15 minutes, and 20 a day.** Over that, the page
+  asks for the newest code already sent, or says how many minutes to wait.
+  A sign-in whose code couldn't be sent because email is broken or the quota
+  is used up doesn't count.
+- **At most 20 wrong codes a day.** After that the login can't get in until the
+  next day, or until the person resets their password with **Forgot your
+  password?** — a new password clears the count.
+- **Send a new code** works every 30 seconds, and only within 30 minutes of
+  typing the password. A code sent before a password change stops working.
+- In the audit log: `auth.code_sent`, `auth.code_resent`, `auth.code_wrong`,
+  `auth.code_limited` (reason `too_many_codes` or `too_many_wrong`) and
+  `auth.code_failed` (reason `email_failed`, `email_not_configured`, `email_busy`
+  or `email_quota`).
+
+### Platform team roles
+
+Platform team logins are invited and managed on **Team & roles**. Each one has
+a role:
+
+| Role | Can do |
+|---|---|
+| Superadmin | Everything, including adding, changing and removing other superadmins and admins. |
+| Admin | Everything except managing superadmins or other admins. |
+| Support lead | Works in every agency: fixes connections, answers and assigns tickets, reads the audit log. |
+| Onboarding specialist | Sets up new agencies: connects accounts and maps pipelines, in assigned agencies only. |
+| Support agent | Answers tickets and looks into problems in assigned agencies. Can't change settings. |
+| Engineer (read-only) | Sees everything to debug problems. Can't change anything or reply to tickets. |
+
+- 🔴 **No role stored means Superadmin.** Every team login that existed before
+  roles keeps everything it could do. A stored role the code doesn't know gives
+  nothing (that login can't sign in), and the database refuses one anyway.
+- A superadmin can give any role. An admin can give only the roles below admin.
+- Only superadmins and admins can run the platform team's own agency: its
+  **Users**, its **Settings** and email domain, and adding clients to it.
 
 ### Cron — the nightly reconcile
 
@@ -747,12 +842,16 @@ you cannot get off the screen at all is worse than one with a footer.
 
 ---
 
-## 5d · Scheduled report email — optional
+## 5d · Scheduled report email
 
 ```
 RESEND_API_KEY=...
 REPORT_FROM="Growth Guild <reports@yourdomain.com>"
 ```
+
+> 🔴 **No longer optional: sign-in codes go out through this same account**
+> (§3, *Sign-in codes*). Without it, every login signs in with its password
+> alone.
 
 Emails clients a **link** to their report, weekly or monthly. Configured per
 client on their setup page: cadence, recipients, and the hour — in *their*

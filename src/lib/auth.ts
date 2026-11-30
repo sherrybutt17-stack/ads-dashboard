@@ -1,9 +1,16 @@
 import "server-only";
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
-import { users, type Client } from "@/db/schema";
+import { platformMemberAgencies, users, type Client } from "@/db/schema";
+import {
+  ROLE_INFO,
+  effectivePlatformRole,
+  isPlatformRoleName,
+  requestAllowedFor,
+} from "@/lib/platform-roles";
+import { REQUEST_METHOD_HEADER, REQUEST_PATH_HEADER } from "@/lib/request-stamp";
 import { allowedSlugsForUser } from "@/lib/users";
 import { isOperatorRole, isPlatformRole } from "@/lib/roles";
 import { getClientByIdForSession } from "@/lib/clients";
@@ -33,11 +40,64 @@ export async function getSessionUser(): Promise<SessionPayload | null> {
   if (payload.userId === "shared") return payload;
 
   const [u] = await db
-    .select({ status: users.status, role: users.role, agencyId: users.agencyId })
+    .select({
+      status: users.status,
+      role: users.role,
+      agencyId: users.agencyId,
+      platformRole: users.platformRole,
+    })
     .from(users)
     .where(eq(users.id, payload.userId))
     .limit(1);
   if (!u || u.status !== "active") return null;
+
+  /*
+   * Platform team: role and assigned agencies, from the row on every request
+   * (see `lib/platform-roles.ts`). Only platform logins pay for the extra read.
+   */
+  if (u.role === "superadmin" || u.role === "staff") {
+    /*
+     * 🔴 No stored role is a superadmin (see `effectivePlatformRole`); a stored
+     * value this code does not know is NOT read as anything. It can only come
+     * from a hand edit or a rollback, and guessing a role for it would hand out
+     * access nobody gave, so the login gets no session at all.
+     */
+    if (u.platformRole !== null && !isPlatformRoleName(u.platformRole)) {
+      console.error(`[auth] login ${payload.userId} has an unknown platform role; refused`);
+      return null;
+    }
+    const platformRole = u.platformRole;
+    const session: SessionPayload = {
+      userId: payload.userId,
+      agencyId: u.agencyId,
+      role: u.role,
+      slugs: [],
+      platformRole,
+      platformAgencyIds: [],
+    };
+    const effective = effectivePlatformRole(session);
+    if (effective && ROLE_INFO[effective].scope === "assigned") {
+      const rows = await db
+        .select({ agencyId: platformMemberAgencies.agencyId })
+        .from(platformMemberAgencies)
+        .where(eq(platformMemberAgencies.userId, payload.userId));
+      session.platformAgencyIds = rows.map((r) => r.agencyId);
+    }
+    /*
+     * 🔴 What a role may not do is refused HERE, the one call every handler
+     * makes, rather than in every route handler that would each have to
+     * remember: writes from read-only roles, connection flows that write on a
+     * GET, and the home agency's logins and settings (`requestAllowedFor`).
+     * The proxy stamps the method and path on the request (overwriting anything
+     * the browser sent), so this cannot be talked past with a header. A missing
+     * stamp means the request did not come through the proxy: fail closed.
+     */
+    const h = await headers();
+    const method = h.get(REQUEST_METHOD_HEADER) ?? "POST";
+    const path = h.get(REQUEST_PATH_HEADER) ?? "";
+    if (!requestAllowedFor(session, method, path)) return null;
+    return session;
+  }
 
   /*
    * Authorization from the DB, not the token: role changes and grant

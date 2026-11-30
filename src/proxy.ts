@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { verifySessionToken, SESSION_COOKIE } from "@/lib/session";
 import { clientApiCarveOut, canonicalHostRedirect } from "@/lib/proxy-rules";
 import { appBaseUrl } from "@/lib/app-url";
+import { stampRequest } from "@/lib/request-stamp";
 
 /**
  * Auth + authorization gate.
@@ -159,6 +160,18 @@ function to(req: NextRequest, pathname: string) {
   return NextResponse.redirect(url);
 }
 
+/**
+ * Let a request through, stamped with its method and path.
+ *
+ * `getSessionUser` reads the stamp to refuse writes from read-only platform
+ * roles (see `lib/request-stamp.ts`). Stamped on EVERY pass, not only for
+ * platform tokens: a token minted before a promotion still says "agency" while
+ * the database already says "superadmin".
+ */
+function pass(req: NextRequest) {
+  return NextResponse.next({ request: { headers: stampRequest(req) } });
+}
+
 export default async function proxy(req: NextRequest) {
   const { pathname } = req.nextUrl;
 
@@ -178,7 +191,7 @@ export default async function proxy(req: NextRequest) {
   if (canonical) return NextResponse.redirect(canonical, 308);
 
   if (isPublicPath(pathname)) {
-    return NextResponse.next();
+    return pass(req);
   }
 
   const session = await verifySessionToken(req.cookies.get(SESSION_COOKIE)?.value);
@@ -199,7 +212,7 @@ export default async function proxy(req: NextRequest) {
    * without a database read, which is the one thing it exists to avoid.
    */
   if (session.role === "staff" || session.role === "superadmin") {
-    return NextResponse.next();
+    return pass(req);
   }
   if (session.role === "agency") {
     /*
@@ -208,18 +221,18 @@ export default async function proxy(req: NextRequest) {
      * `auditScope`, not here. The edge has no database and could not make that
      * distinction; all it does is stop being an obstacle to it.
      */
-    return NextResponse.next();
+    return pass(req);
   }
 
   // Client: scoped to their own dashboards only.
-  if (pathname === "/") return NextResponse.next(); // list, filtered server-side
+  if (pathname === "/") return pass(req); // list, filtered server-side
 
   if (pathname.startsWith("/c/")) {
     const seg = pathname.split("/"); // ["", "c", "<slug>", "setup"?]
     const slug = seg[2];
     const isSetup = seg[3] === "setup";
     const owns = Boolean(slug) && session.slugs.includes(slug);
-    if (owns && !isSetup) return NextResponse.next();
+    if (owns && !isSetup) return pass(req);
     // Their own client but a staff-only subpage (setup) → back to the dashboard;
     // someone else's client → back to their list.
     return to(req, owns ? `/c/${slug}` : "/");
@@ -238,7 +251,7 @@ export default async function proxy(req: NextRequest) {
    * the request.
    */
   if (clientApiCarveOut(pathname, req.method, session.slugs)) {
-    return NextResponse.next();
+    return pass(req);
   }
 
   if (pathname.startsWith("/api/")) {

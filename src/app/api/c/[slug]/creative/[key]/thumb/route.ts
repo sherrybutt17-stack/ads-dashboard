@@ -1,8 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { eq } from "drizzle-orm";
-import { db } from "@/db";
-import { clients } from "@/db/schema";
-import { clientAccessGuard } from "@/lib/auth";
+import { clientAccessGuard, getSessionUser } from "@/lib/auth";
+import { getClientForSession } from "@/lib/clients";
 import { loadThumb, parseThumbRef } from "@/lib/meta/thumbs";
 import { loadTiktokPicture, parseTiktokPictureRef } from "@/lib/tiktok/thumbs";
 
@@ -56,11 +54,15 @@ export async function GET(
   const denied = await clientAccessGuard(slug);
   if (denied) return denied;
 
-  const [client] = await db
-    .select({ id: clients.id, agencyId: clients.agencyId })
-    .from(clients)
-    .where(eq(clients.slug, slug))
-    .limit(1);
+  /*
+   * 🔴 Loaded through the session's scope, not by bare slug. The guard above
+   * only proves the caller may reach SOME client by that slug's tier — every
+   * agency operator passes it for every slug — so a bare lookup served another
+   * agency's (or, for a support agent, an unassigned agency's) creatives to
+   * anyone holding a slug and a creative key. Not found and not yours read
+   * the same: 404.
+   */
+  const client = await getClientForSession(await getSessionUser(), slug);
   if (!client) return new NextResponse(null, { status: 404 });
 
   const segment = decodeURIComponent(key);

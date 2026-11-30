@@ -5,6 +5,7 @@ import {
   text,
   timestamp,
   integer,
+  serial,
   bigint,
   numeric,
   boolean,
@@ -13,6 +14,7 @@ import {
   uniqueIndex,
   index,
   primaryKey,
+  check,
   customType,
   type AnyPgColumn,
 } from "drizzle-orm/pg-core";
@@ -2105,6 +2107,21 @@ export const users = pgTable(
      * email round-trip and should not be re-demanded of them.
      */
     emailVerifiedAt: timestamp("email_verified_at", { withTimezone: true }),
+    /**
+     * What a platform-team login (`superadmin` / `staff`) may do — see
+     * `lib/platform-roles.ts`. Null on a platform login reads as `superadmin`,
+     * the power every superadmin had before roles existed, so no existing login
+     * loses anything; ignored for every other role. The database refuses any
+     * value outside the role list (`users_platform_role_check`, migration
+     * 0037), and the code refuses a login whose value it doesn't know.
+     */
+    platformRole: text("platform_role"),
+    /**
+     * First time this login completed an emailed sign-in code. Shown in Team &
+     * roles' "two-step" column; a login that signed in while email was down has
+     * none yet.
+     */
+    twoStepAt: timestamp("two_step_at", { withTimezone: true }),
   },
   (t) => [
     /**
@@ -2118,6 +2135,15 @@ export const users = pgTable(
      */
     uniqueIndex("users_email_key").on(t.email),
     index("users_agency_idx").on(t.agencyId),
+    /*
+     * The database's half of the platform-role rule (migration 0037). Declared
+     * here too so a schema push neither drops it nor builds a database without
+     * it. Keep the list in step with PLATFORM_ROLES in lib/platform-roles.ts.
+     */
+    check(
+      "users_platform_role_check",
+      sql`${t.platformRole} IS NULL OR ${t.platformRole} IN ('superadmin', 'admin', 'support_lead', 'onboarding_specialist', 'support_agent', 'engineer')`,
+    ),
   ],
 );
 
@@ -3047,3 +3073,141 @@ export const connectStash = pgTable("connect_stash", {
 });
 
 export type ConnectStash = typeof connectStash.$inferSelect;
+
+/* ------------------------------------------------------------------ *
+ * support — tickets an agency raises with the platform team
+ * ------------------------------------------------------------------ *
+ *
+ * An agency operator opens a ticket; it shows in their own Support page and in
+ * the platform team's Support inbox, which sees every agency's. The thread is
+ * `support_messages`, the opening message included, so a ticket is read the
+ * same way from its first line to its last.
+ *
+ * Author name and email are SNAPSHOTS, not joins: a ticket must still say who
+ * wrote it after that login is renamed, disabled or deleted, and the
+ * shared-password bootstrap has no user row to join to at all ("shared").
+ */
+export const supportTicketStatusEnum = pgEnum("support_ticket_status", [
+  "open", // waiting on the platform team
+  "in_progress", // the platform team is on it
+  "resolved", // done; a reply from the agency reopens it
+]);
+
+export const supportTicketPriorityEnum = pgEnum("support_ticket_priority", [
+  "normal",
+  "high",
+  "urgent",
+]);
+
+export const supportTickets = pgTable(
+  "support_tickets",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    /** Human-facing ticket number (#1042), shown instead of the uuid. */
+    number: serial("number").notNull(),
+    agencyId: uuid("agency_id")
+      .notNull()
+      .references(() => agencies.id, { onDelete: "cascade" }),
+    /** Optional: the client account the ticket is about. */
+    clientId: uuid("client_id").references(() => clients.id, { onDelete: "set null" }),
+    subject: text("subject").notNull(),
+    /** billing | integrations | data | bug | feature | other — validated in code. */
+    category: text("category").notNull().default("other"),
+    priority: supportTicketPriorityEnum("priority").notNull().default("normal"),
+    status: supportTicketStatusEnum("status").notNull().default("open"),
+    /** Text, not a uuid FK: "shared" for the shared-password bootstrap. */
+    createdByUserId: text("created_by_user_id"),
+    createdByName: text("created_by_name"),
+    createdByEmail: text("created_by_email"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+    lastMessageAt: timestamp("last_message_at", { withTimezone: true }).notNull().defaultNow(),
+    /** Who spoke last — decides "awaiting support" vs "support replied". */
+    lastMessageFromSupport: boolean("last_message_from_support").notNull().default(false),
+    resolvedAt: timestamp("resolved_at", { withTimezone: true }),
+  },
+  (t) => [
+    uniqueIndex("support_tickets_number_idx").on(t.number),
+    index("support_tickets_agency_idx").on(t.agencyId, t.lastMessageAt.desc()),
+    index("support_tickets_status_idx").on(t.status, t.lastMessageAt.desc()),
+  ],
+);
+
+export const supportMessages = pgTable(
+  "support_messages",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    ticketId: uuid("ticket_id")
+      .notNull()
+      .references(() => supportTickets.id, { onDelete: "cascade" }),
+    authorUserId: text("author_user_id"),
+    authorName: text("author_name"),
+    authorEmail: text("author_email"),
+    /** True when written by the platform team (a superadmin). */
+    fromSupport: boolean("from_support").notNull().default(false),
+    body: text("body").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("support_messages_ticket_idx").on(t.ticketId, t.createdAt)],
+);
+
+export type SupportTicket = typeof supportTickets.$inferSelect;
+export type SupportMessage = typeof supportMessages.$inferSelect;
+
+/* ------------------------------------------------------------------ *
+ * platform team — agency assignments and emailed sign-in codes
+ * ------------------------------------------------------------------ */
+
+/**
+ * The agencies a platform-team member with an ASSIGNED-scope role
+ * (onboarding specialist, support agent) may work in. Roles with "all agencies"
+ * ignore this table. See `lib/platform-roles.ts`.
+ */
+export const platformMemberAgencies = pgTable(
+  "platform_member_agencies",
+  {
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    agencyId: uuid("agency_id")
+      .notNull()
+      .references(() => agencies.id, { onDelete: "cascade" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  // Named as migration 0037 creates it, so a schema push leaves it alone.
+  (t) => [primaryKey({ name: "platform_member_agencies_pkey", columns: [t.userId, t.agencyId] })],
+);
+
+/**
+ * One emailed sign-in code. The password proves the first factor; this row is
+ * the pending second one. Only an HMAC of the code is stored, so a database
+ * read cannot be turned into a sign-in.
+ */
+export const loginChallenges = pgTable(
+  "login_challenges",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    codeHash: text("code_hash").notNull(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    attempts: integer("attempts").notNull().default(0),
+    consumedAt: timestamp("consumed_at", { withTimezone: true }),
+    ip: text("ip"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    /**
+     * When the password that began this sign-in was proved. A "send a new code"
+     * copies it to the new row, so a chain of resends can never outlive one
+     * sign-in (`lib/two-step.ts`).
+     */
+    startedAt: timestamp("started_at", { withTimezone: true }).notNull().defaultNow(),
+    /**
+     * A keyed fingerprint of the password hash the sign-in was proved with.
+     * Changing the password changes the hash, so a code that was sent before
+     * the change can no longer be used or resent.
+     */
+    passwordFp: text("password_fp"),
+  },
+  (t) => [index("login_challenges_user_idx").on(t.userId, t.createdAt.desc())],
+);

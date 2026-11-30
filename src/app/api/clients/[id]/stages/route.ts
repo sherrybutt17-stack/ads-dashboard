@@ -14,6 +14,7 @@ import { safeFailure } from "@/lib/api-failure";
 import { record, requestContext } from "@/lib/audit";
 import { getClientByIdForSession } from "@/lib/clients";
 import { mirrorShareStages, shareRoleOf } from "@/lib/ghl/share-actions";
+import { isPlatformLogin, platformCan } from "@/lib/platform-roles";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -29,6 +30,14 @@ export async function GET(
   const { client, session } = got;
 
   if (req.nextUrl.searchParams.get("refresh") === "1") {
+    /*
+     * 🔴 A refresh WRITES (it re-imports the stage list from GoHighLevel), on
+     * a GET — which the read-only gate in getSessionUser lets through, since it
+     * cannot see the query string. So the write check is made here.
+     */
+    if (isPlatformLogin(session) && !platformCan(session, "clients.edit")) {
+      return NextResponse.json({ error: "Your role can't change a client's connections." }, { status: 403 });
+    }
     try {
       /*
        * A shared sub-account has one stage list, the holder's: a refresh on

@@ -1,6 +1,33 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi, beforeAll, afterAll } from "vitest";
 import { readdirSync, readFileSync, statSync, existsSync } from "node:fs";
 import { join, sep } from "node:path";
+import { sql } from "drizzle-orm";
+import { createTestDb, type TestDb } from "./metrics/__testdb__/harness";
+import { ROLE_INFO, type Capability, type PlatformRole } from "./platform-roles";
+import type { SessionPayload } from "./session";
+
+/*
+ * For the `user-access` block at the end only: the app's database is PGlite,
+ * and `@/lib/auth` is the session it is handed (the real module reads cookies
+ * and imports `server-only`). The role tests themselves are the real ones,
+ * from `roles.ts`. Nothing above that block imports either module.
+ */
+const signedIn = vi.hoisted(() => ({ session: null as unknown }));
+let harness: { db: TestDb; close: () => Promise<void> };
+vi.mock("@/db", () => ({
+  get db() {
+    return harness.db;
+  },
+  schema: {},
+}));
+vi.mock("@/lib/auth", async () => {
+  const roles = await import("@/lib/roles");
+  return {
+    getSessionUser: async () => signedIn.session,
+    isAgencyOperator: (s: { role?: string } | null) => roles.isOperatorRole(s?.role),
+    isSuperadmin: (s: { role?: string } | null) => roles.isPlatformRole(s?.role),
+  };
+});
 
 /**
  * Negative-space authorization test.
@@ -43,6 +70,8 @@ const PUBLIC_ROUTES: Record<string, string> = {
     "self-serve sign-up cannot require a session; rate-limited to 3/min, writes inside one transaction so a half-made agency cannot exist, and issues NO session — the account it creates cannot be signed into until the address is confirmed",
   "auth/invite/route.ts":
     "accepting an invite cannot require a session — the invitee has no password yet; the HMAC-signed token in the body IS the credential, its signature covers the login's current password hash so it expires the instant a password is set, the write is a compare-and-set on that hash so two racing submits cannot both win, it issues NO session, and it is rate-limited",
+  "auth/code/route.ts":
+    "step two of signing in issues the session, so it cannot require one; the challenge id from a proved password plus the emailed code ARE the credential — 5 tries per code, 10-minute life, single use, rate-limited per IP",
   "auth/verify/route.ts":
     "confirming an address cannot require the session it unlocks; the HMAC-signed token in the body IS the credential, its signature covers email_verified_at so it expires the instant it is used, and it is rate-limited",
   "logout/route.ts": "clearing your own cookie requires no privilege",
@@ -127,13 +156,16 @@ function satisfying(tier: Tier): string[] {
 /**
  * Routes that need MORE than the agency tier.
  *
- * Empty, and asserted to be readable as such rather than left implicit: no API
- * route is platform-only today. `/audit` is the one superadmin surface and it
- * is a page, not a route. When the first one appears — cross-agency admin,
- * impersonation, billing — it goes here, and the test below then refuses an
- * `agencyGuard` on it.
+ * Listed one by one rather than left implicit. A platform-only route goes
+ * here, and the test below then refuses an `agencyGuard` on it. Which platform
+ * ROLE may use it is a second check inside the handler (`platformCan`), and
+ * the role gate in `getSessionUser` (`requestAllowedFor`) a third.
  */
-const SUPERADMIN_ROUTES: string[] = [];
+const SUPERADMIN_ROUTES: string[] = [
+  // Team & roles: platform-team logins. Superadmins and admins only (`team.manage`), checked again by role inside.
+  "team/route.ts",
+  "team/[id]/route.ts",
+];
 
 /**
  * Routes a client-role user may legitimately reach for their OWN client.
@@ -423,5 +455,282 @@ describe("proxy public prefixes", () => {
     for (const p of declared) {
       expect(forbidden, `"${p}" would expose an authenticated subtree`).not.toContain(p);
     }
+  });
+});
+
+/* ------------------------------------------------------------------ *
+ * The explicit half of the role gate, per handler
+ * ------------------------------------------------------------------ *
+ *
+ * `getSessionUser` refuses these requests centrally (`requestAllowedFor`).
+ * Each handler ALSO answers for itself, with a reason a person can read —
+ * and this is what keeps a new handler from relying on the central gate
+ * alone. Comments are stripped, so prose cannot stand in for the call.
+ */
+
+const stripComments = (src: string) =>
+  src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+
+describe("🔴 home agency and connection flows: each handler checks for itself", () => {
+  const files = routeFiles(API_ROOT);
+
+  it("every OAuth authorize handler refuses a role without clients.edit, and a client out of scope, before signing", () => {
+    const authorize = files.filter((f) => /^oauth\/(.+\/)?authorize\/route\.ts$/.test(apiPath(f)));
+    expect(authorize.length, "the four authorize routes").toBe(4);
+    for (const full of authorize) {
+      const rel = apiPath(full);
+      const code = stripComments(readFileSync(full, "utf8"));
+      const signs = code.indexOf("createHmac(");
+      const role = code.indexOf('platformCan(session, "clients.edit")');
+      const scope = code.indexOf("getClientByIdForSession(session, clientId)");
+      expect(signs, `${rel} signs a state`).toBeGreaterThan(-1);
+      expect(role, `${rel} never checks clients.edit`).toBeGreaterThan(-1);
+      expect(role, `${rel} checks clients.edit only after signing`).toBeLessThan(signs);
+      expect(scope, `${rel} never checks the client is the caller's`).toBeGreaterThan(-1);
+      expect(scope, `${rel} checks the client only after signing`).toBeLessThan(signs);
+    }
+  });
+
+  it("every write under /api/agency answers a role without home.manage", () => {
+    const writes: string[] = [];
+    const missing: string[] = [];
+    for (const full of files.filter((f) => apiPath(f).startsWith("agency/"))) {
+      for (const { method, body } of handlers(stripComments(readFileSync(full, "utf8")))) {
+        if (method === "GET") continue;
+        writes.push(`${method} ${apiPath(full)}`);
+        if (!body.includes("ownAgencyDenied(session")) missing.push(`${method} ${apiPath(full)}`);
+      }
+    }
+    expect(writes.length).toBeGreaterThan(5);
+    expect(missing, `Writes to the caller's own agency without ownAgencyDenied(session…):\n  ${missing.join("\n  ")}`).toEqual([]);
+  });
+
+  it("the home agency's login list, its invites and its new clients answer it too", () => {
+    const read = (rel: string) => stripComments(readFileSync(join(API_ROOT, ...rel.split("/")), "utf8"));
+    const want = [
+      ["users/route.ts", "GET"],
+      ["users/route.ts", "POST"],
+      ["clients/route.ts", "POST"],
+    ] as const;
+    for (const [rel, method] of want) {
+      const h = handlers(read(rel)).find((x) => x.method === method);
+      expect(h?.body, `${method} ${rel}`).toContain("ownAgencyDenied(session");
+    }
+    const access = stripComments(readFileSync(join(process.cwd(), "src", "lib", "user-access.ts"), "utf8"));
+    const requireUser = access.slice(access.indexOf("export async function requireUser"));
+    // Before the lookup, so a refused role learns nothing about which ids exist.
+    expect(requireUser.indexOf("ownAgencyDenied(session")).toBeGreaterThan(-1);
+    expect(requireUser.indexOf("ownAgencyDenied(session")).toBeLessThan(requireUser.indexOf("getUserInAgency("));
+  });
+
+  it("the Users page and every Settings page send a role without home.manage to Team & roles", () => {
+    const pages = [
+      join(process.cwd(), "src", "app", "users", "page.tsx"),
+      ...routeFilesNamed(join(process.cwd(), "src", "app", "settings"), "page.tsx"),
+    ];
+    expect(pages.length).toBeGreaterThanOrEqual(4);
+    for (const p of pages) {
+      expect(stripComments(readFileSync(p, "utf8")), p).toContain('if (!mayRunOwnAgency(session)) redirect("/team");');
+    }
+  });
+
+  it("🔴 the webhook token never reaches a read-only role", () => {
+    // The token is the GHL shared secret: holding it is enough to post leads into the ledger.
+    const setup = stripComments(
+      readFileSync(join(process.cwd(), "src", "app", "c", "[slug]", "setup", "page.tsx"), "utf8"),
+    );
+    expect(setup).toContain('const readOnly = isSuperadmin(session) && !platformCan(session, "clients.edit");');
+    expect(setup).toContain("webhookUrl={readOnly ? null : webhookUrlFor(client)}");
+    expect(setup.match(/webhookUrlFor\(/g)?.length, "one webhook URL, behind the check").toBe(1);
+
+    const one = handlers(stripComments(readFileSync(join(API_ROOT, "clients", "[id]", "route.ts"), "utf8"))).find(
+      (h) => h.method === "GET",
+    )!.body;
+    expect(one).toMatch(/const \{[^}]*\bwebhookToken\b[^}]*\.\.\.safe \} = client;/);
+    expect(one).toContain("...(mayWire ? { webhookToken, webhookUrl: webhookUrlFor(client) } : {})");
+    expect(one).toContain('platformCan(session, "clients.edit")');
+  });
+});
+
+/** Every file called `name` under `dir`. */
+function routeFilesNamed(dir: string, name: string, acc: string[] = []): string[] {
+  for (const entry of readdirSync(dir)) {
+    const full = join(dir, entry);
+    if (statSync(full).isDirectory()) routeFilesNamed(full, name, acc);
+    else if (entry === name) acc.push(full);
+  }
+  return acc;
+}
+
+/* ------------------------------------------------------------------ *
+ * user-access, against a real database
+ * ------------------------------------------------------------------ */
+
+describe("🔴 Growth Guild's own agency: who may run it (user-access on PGlite)", () => {
+  const HOME = "a0000000-0000-4000-8000-000000000001";
+  const OTHER = "a0000000-0000-4000-8000-000000000002";
+  /** One login per rung of both ladders, all in HOME except the last. */
+  const U = {
+    superadminNull: "b0000000-0000-4000-8000-000000000001",
+    superadmin: "b0000000-0000-4000-8000-000000000002",
+    legacyStaff: "b0000000-0000-4000-8000-000000000003",
+    admin: "b0000000-0000-4000-8000-000000000004",
+    admin2: "b0000000-0000-4000-8000-000000000005",
+    supportAgent: "b0000000-0000-4000-8000-000000000006",
+    engineer: "b0000000-0000-4000-8000-000000000007",
+    operator: "b0000000-0000-4000-8000-000000000008",
+    client: "b0000000-0000-4000-8000-000000000009",
+    elsewhere: "b0000000-0000-4000-8000-00000000000a",
+  } as const;
+  const NOBODY = "b0000000-0000-4000-8000-0000000000ff";
+
+  let ua: typeof import("./user-access");
+
+  beforeAll(async () => {
+    harness = await createTestDb();
+    ua = await import("./user-access");
+    await harness.db.execute(
+      sql`INSERT INTO agencies (id, name, slug) VALUES (${HOME}, 'Growth Guild', 'growth-guild'), (${OTHER}, 'Other', 'other')`,
+    );
+    const rows: Array<[string, string, string, string | null]> = [
+      [U.superadminNull, HOME, "superadmin", null],
+      [U.superadmin, HOME, "superadmin", "superadmin"],
+      [U.legacyStaff, HOME, "staff", null],
+      [U.admin, HOME, "superadmin", "admin"],
+      [U.admin2, HOME, "superadmin", "admin"],
+      [U.supportAgent, HOME, "superadmin", "support_agent"],
+      [U.engineer, HOME, "superadmin", "engineer"],
+      [U.operator, HOME, "agency", null],
+      [U.client, HOME, "client", null],
+      [U.elsewhere, OTHER, "agency", null],
+    ];
+    for (const [id, agency, role, platformRole] of rows) {
+      await harness.db.execute(
+        sql`INSERT INTO users (id, agency_id, email, password_hash, role, platform_role)
+            VALUES (${id}, ${agency}, ${`${id}@example.test`}, 'x', ${role}, ${platformRole})`,
+      );
+    }
+  });
+
+  afterAll(async () => {
+    await harness?.close();
+  });
+
+  /** A session in HOME, as `getSessionUser` builds one. */
+  const as = (role: string, platformRole: string | null = null, userId = "viewer"): SessionPayload =>
+    ({ userId, agencyId: HOME, role, slugs: [], platformRole, platformAgencyIds: [] }) as SessionPayload;
+
+  /** What `requireUser(target)` answers this viewer: "ok", or the status it denies with. */
+  async function attempt(viewer: SessionPayload, target: string): Promise<"ok" | number> {
+    signedIn.session = viewer;
+    const got = await ua.requireUser(target);
+    return "denied" in got ? got.denied.status : "ok";
+  }
+
+  it("mayRunOwnAgency: an agency operator, and the platform team's superadmins and admins", () => {
+    expect(ua.mayRunOwnAgency(as("agency"))).toBe(true);
+    expect(ua.mayRunOwnAgency(as("superadmin", null))).toBe(true);
+    expect(ua.mayRunOwnAgency(as("staff", null))).toBe(true);
+    expect(ua.mayRunOwnAgency(as("superadmin", "admin"))).toBe(true);
+    for (const r of ["support_lead", "onboarding_specialist", "support_agent", "engineer", "owner"]) {
+      expect(ua.mayRunOwnAgency(as("superadmin", r)), r).toBe(false);
+    }
+    expect(ua.mayRunOwnAgency(as("client"))).toBe(false);
+    expect(ua.mayRunOwnAgency(null)).toBe(false);
+  });
+
+  it("ownAgencyDenied says what was refused, and nothing for a role that may", async () => {
+    const res = ua.ownAgencyDenied(as("superadmin", "support_lead"), "add clients to Growth Guild's own account");
+    expect(res?.status).toBe(403);
+    expect(await res!.json()).toEqual({ error: "Your role can't add clients to Growth Guild's own account." });
+    expect(ua.ownAgencyDenied(as("agency"))).toBeNull();
+    expect(ua.ownAgencyDenied(as("superadmin", null))).toBeNull();
+  });
+
+  it("mayManagePlatformLogin reads both roles off the team ladder", () => {
+    const target = (role: string, platformRole: string | null) => ({ role, platformRole });
+    expect(ua.mayManagePlatformLogin(as("superadmin", null), target("superadmin", null))).toBe(true);
+    expect(ua.mayManagePlatformLogin(as("superadmin", "admin"), target("superadmin", "engineer"))).toBe(true);
+    // Legacy staff with no stored role is a superadmin: above an admin.
+    expect(ua.mayManagePlatformLogin(as("superadmin", "admin"), target("staff", null))).toBe(false);
+    expect(ua.mayManagePlatformLogin(as("superadmin", "admin"), target("superadmin", "admin"))).toBe(false);
+    // A target role this code does not know is nobody's to manage.
+    expect(ua.mayManagePlatformLogin(as("superadmin", null), target("superadmin", "owner"))).toBe(false);
+    expect(ua.mayManagePlatformLogin(as("agency"), target("superadmin", "engineer"))).toBe(false);
+  });
+
+  it("🔴 a superadmin manages every login in the agency, other superadmins included", async () => {
+    const sa = as("superadmin", null, U.superadminNull);
+    for (const t of [U.superadmin, U.legacyStaff, U.admin, U.supportAgent, U.engineer, U.operator, U.client]) {
+      expect(await attempt(sa, t), t).toBe("ok");
+    }
+  });
+
+  it("🔴 an admin manages only the roles below admin", async () => {
+    const admin = as("superadmin", "admin", U.admin);
+    for (const t of [U.superadminNull, U.superadmin, U.legacyStaff, U.admin2]) {
+      expect(await attempt(admin, t), t).toBe(403);
+    }
+    for (const t of [U.supportAgent, U.engineer, U.operator, U.client]) {
+      expect(await attempt(admin, t), t).toBe("ok");
+    }
+  });
+
+  it("🔴 a role without home.manage is refused before any lookup — 403 even for an id that does not exist", async () => {
+    for (const r of ["support_lead", "onboarding_specialist", "support_agent", "engineer", "owner"]) {
+      const viewer = as("superadmin", r, U.supportAgent);
+      expect(await attempt(viewer, U.client), r).toBe(403);
+      expect(await attempt(viewer, NOBODY), r).toBe(403);
+    }
+    signedIn.session = as("superadmin", "support_agent");
+    const got = await ua.requireUser(U.client);
+    expect("denied" in got && (await got.denied.json())).toEqual({ error: "Your role can't manage Growth Guild's logins." });
+  });
+
+  it("an agency operator beside the team manages client logins, and no platform login", async () => {
+    const op = as("agency", null, U.operator);
+    expect(await attempt(op, U.client)).toBe("ok");
+    expect(await attempt(op, U.superadminNull)).toBe(403);
+    expect(await attempt(op, U.supportAgent)).toBe(403);
+    signedIn.session = op;
+    const got = await ua.requireUser(U.engineer);
+    expect("denied" in got && (await got.denied.json())).toEqual({
+      error: "Manage platform team members from Team & roles.",
+    });
+  });
+
+  it("another agency's login is not found, whoever asks", async () => {
+    expect(await attempt(as("superadmin", null), U.elsewhere)).toBe(404);
+    expect(await attempt(as("agency"), U.elsewhere)).toBe(404);
+  });
+
+  it("platformLandingPath: the client list, for everyone who can open it", () => {
+    expect(ua.platformLandingPath(as("agency"))).toBe("/");
+    expect(ua.platformLandingPath(as("client"))).toBe("/");
+    for (const r of [null, "admin", "support_lead", "onboarding_specialist", "support_agent", "engineer"]) {
+      expect(ua.platformLandingPath(as("superadmin", r)), String(r)).toBe("/");
+    }
+  });
+
+  it("platformLandingPath: a platform role without clients.view starts on the first page it can open", () => {
+    // No role lacks clients.view today; take it from one, for this test only.
+    const without = (role: PlatformRole, keep: (c: Capability) => boolean, run: () => void) => {
+      const saved = ROLE_INFO[role].capabilities;
+      ROLE_INFO[role].capabilities = saved.filter(keep);
+      try {
+        run();
+      } finally {
+        ROLE_INFO[role].capabilities = saved;
+      }
+    };
+    without("engineer", (c) => c !== "clients.view", () =>
+      expect(ua.platformLandingPath(as("superadmin", "engineer"))).toBe("/agencies"),
+    );
+    without("support_agent", (c) => c !== "clients.view", () =>
+      expect(ua.platformLandingPath(as("superadmin", "support_agent"))).toBe("/integrations"),
+    );
+    without("support_agent", () => false, () =>
+      expect(ua.platformLandingPath(as("superadmin", "support_agent"))).toBe("/team"),
+    );
   });
 });

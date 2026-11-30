@@ -158,6 +158,7 @@ export function ClientCards({
   staff,
 }: {
   clients: ClientCard[];
+  /** The viewer may remove (archive) clients: shows each card's Remove action. */
   staff: boolean;
 }) {
   const groups = GROUPS.map((g) => ({

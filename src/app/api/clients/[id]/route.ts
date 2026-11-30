@@ -7,7 +7,8 @@ import { encrypt } from "@/lib/crypto";
 import { webhookUrlFor } from "@/lib/clients";
 import { removeClient } from "@/lib/client-removal";
 import { isValidTimeZone } from "@/lib/dates";
-import { requireClient } from "@/lib/auth";
+import { isSuperadmin, requireClient } from "@/lib/auth";
+import { platformCan } from "@/lib/platform-roles";
 import { assertLocationIdAvailable } from "@/lib/ghl/oauth";
 import {
   ShareError,
@@ -42,14 +43,22 @@ export async function GET(
   const { id } = await ctx.params;
   const got = await requireClient(id);
   if ("denied" in got) return got.denied;
-  const { client } = got;
+  const { client, session } = got;
   // Never return the encrypted credentials, even to an authenticated caller.
-  const { ghlTokenEncrypted, ...safe } = client;
+  const { ghlTokenEncrypted, alertWebhookEncrypted, webhookToken, ...safe } = client;
+  /*
+   * 🔴 The webhook token is the GHL shared secret: whoever holds it can post
+   * leads and stage changes into this client's ledger. It goes only to those
+   * who may wire the client — so not to a read-only platform role, which
+   * sees this page's status and nothing it could rewire with.
+   */
+  const mayWire = !isSuperadmin(session) || platformCan(session, "clients.edit");
   return NextResponse.json({
     client: {
       ...safe,
-      webhookUrl: webhookUrlFor(client),
+      ...(mayWire ? { webhookToken, webhookUrl: webhookUrlFor(client) } : {}),
       hasGhlToken: Boolean(ghlTokenEncrypted),
+      hasAlertWebhook: Boolean(alertWebhookEncrypted),
     },
   });
 }

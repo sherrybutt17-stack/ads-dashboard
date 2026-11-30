@@ -220,7 +220,18 @@ interface StageRow {
 interface Props {
   clientId: string;
   slug: string;
-  webhookUrl: string;
+  /**
+   * The client's GHL webhook URL. Null for a role that may not change
+   * connections: its token is the GHL shared secret, so it never reaches them.
+   */
+  webhookUrl: string | null;
+  /**
+   * A role that may look but not change anything here (a read-only platform
+   * role). Every step then shows what is connected and mapped, and none of the
+   * connect, disconnect, mapping or import controls — the server would refuse
+   * each of them.
+   */
+  readOnly?: boolean;
   /** True when GHL_CLIENT_ID/SECRET are set, enabling the one-click install. */
   oauthAvailable: boolean;
   installation: {
@@ -305,6 +316,7 @@ export function SetupWizard({
   clientId,
   slug,
   webhookUrl,
+  readOnly = false,
   oauthAvailable,
   installation,
   initial,
@@ -323,6 +335,12 @@ export function SetupWizard({
 }: Props) {
   const router = useRouter();
   const usingOauth = initial.ghlAuthMethod === "oauth" || oauthAvailable;
+  /*
+   * Read-only: the share panel is shown as it stands — who shares, which tags
+   * — with none of its add, stop, tag or purge controls.
+   */
+  const shareView: SharePanelState | null =
+    readOnly && share ? { ...share, canManage: false, canEditTags: false } : share;
 
   /*
    * A sign-in comes back as a fresh page load addressed to its platform's
@@ -361,12 +379,14 @@ export function SetupWizard({
           oauthAvailable={oauthAvailable}
           connectedLocationName={initial.ghlLocationName}
           webhookAlive={Boolean(initial.firstWebhookAt)}
-          share={share}
+          share={shareView}
+          readOnly={readOnly}
         />
       ) : (
         <GhlStep
           clientId={clientId}
           initial={initial}
+          readOnly={readOnly}
           onDone={() => router.refresh()}
         />
       )}
@@ -374,11 +394,13 @@ export function SetupWizard({
         clientId={clientId}
         stages={initialStages}
         tagMapping={tagMapping}
-        share={share}
+        share={shareView}
+        readOnly={readOnly}
         onDone={() => router.refresh()}
       />
       <MetaAccountsStep
         clientId={clientId}
+        readOnly={readOnly}
         accounts={metaAccounts}
         connectConfigured={metaConnectConfigured}
         stash={metaStash}
@@ -387,6 +409,7 @@ export function SetupWizard({
       />
       <GoogleAccountsStep
         clientId={clientId}
+        readOnly={readOnly}
         accounts={googleAccounts}
         configured={googleConfigured}
         stash={googleStash}
@@ -395,6 +418,7 @@ export function SetupWizard({
       />
       <TiktokAccountsStep
         clientId={clientId}
+        readOnly={readOnly}
         accounts={tiktokAccounts}
         connectConfigured={tiktokConfigured}
         stash={tiktokStash}
@@ -409,15 +433,18 @@ export function SetupWizard({
         />
       )}
       {/* On the OAuth path WebhookStep (step 6) isn't rendered, so backfill takes
-          its number — otherwise the wizard reads 1,2,3,4,5,7 with a missing "6". */}
-      <BackfillStep
-        clientId={clientId}
-        slug={slug}
-        step={usingOauth ? 6 : 7}
-        hasTiktok={tiktokAccounts.some((a) => a.status !== "removed")}
-        hasGoogle={googleAccounts.some((a) => a.status !== "removed")}
-        sharedFrom={share?.role === "member" ? (share.holder?.name ?? null) : share?.role === "holder" ? "" : null}
-      />
+          its number — otherwise the wizard reads 1,2,3,4,5,7 with a missing "6".
+          Read-only, it is not rendered at all: it is nothing but import buttons. */}
+      {!readOnly && (
+        <BackfillStep
+          clientId={clientId}
+          slug={slug}
+          step={usingOauth ? 6 : 7}
+          hasTiktok={tiktokAccounts.some((a) => a.status !== "removed")}
+          hasGoogle={googleAccounts.some((a) => a.status !== "removed")}
+          sharedFrom={share?.role === "member" ? (share.holder?.name ?? null) : share?.role === "holder" ? "" : null}
+        />
+      )}
     </div>
   );
 }
@@ -439,6 +466,7 @@ function InstallStep({
   connectedLocationName,
   webhookAlive,
   share,
+  readOnly,
 }: {
   clientId: string;
   installation: Props["installation"];
@@ -446,6 +474,8 @@ function InstallStep({
   connectedLocationName: string | null;
   webhookAlive: boolean;
   share: SharePanelState | null;
+  /** Shows what is connected, and no install, reconnect or share controls. */
+  readOnly: boolean;
 }) {
   /*
    * A member of a shared sub-account has no connection of its own: no Install
@@ -476,16 +506,20 @@ function InstallStep({
               ? "Leads with no client's tag count here."
               : "No tag picked yet, so no lead counts here."}
         </p>
-        <a
-          href={`/c/${holder.slug}/setup#${SETUP_SECTION.ghl}`}
-          className="mt-3 inline-block rounded-[var(--radius-sm)] border px-3 py-2 text-[13px] font-medium"
-          style={{ borderColor: "var(--border-strong)", color: "var(--text-secondary)" }}
-        >
-          Change the tags on {holder.name}&apos;s Connections page
-        </a>
-        <p className="mt-2 text-xs" style={{ color: "var(--text-muted)" }}>
-          To reconnect GoHighLevel, use Reconnect on {holder.name}&apos;s Connections page.
-        </p>
+        {!readOnly && (
+          <>
+            <a
+              href={`/c/${holder.slug}/setup#${SETUP_SECTION.ghl}`}
+              className="mt-3 inline-block rounded-[var(--radius-sm)] border px-3 py-2 text-[13px] font-medium"
+              style={{ borderColor: "var(--border-strong)", color: "var(--text-secondary)" }}
+            >
+              Change the tags on {holder.name}&apos;s Connections page
+            </a>
+            <p className="mt-2 text-xs" style={{ color: "var(--text-muted)" }}>
+              To reconnect GoHighLevel, use Reconnect on {holder.name}&apos;s Connections page.
+            </p>
+          </>
+        )}
       </Card>
     );
   }
@@ -518,16 +552,18 @@ function InstallStep({
             Installed on{" "}
             {installation!.locationName ?? installation!.locationId}
           </Result>
-          <a
-            href={`/api/oauth/authorize?clientId=${clientId}`}
-            className="mt-3 inline-block rounded-[var(--radius-sm)] border px-3 py-2 text-[13px] font-medium"
-            style={{
-              borderColor: "var(--border-strong)",
-              color: "var(--text-secondary)",
-            }}
-          >
-            Reconnect
-          </a>
+          {!readOnly && (
+            <a
+              href={`/api/oauth/authorize?clientId=${clientId}`}
+              className="mt-3 inline-block rounded-[var(--radius-sm)] border px-3 py-2 text-[13px] font-medium"
+              style={{
+                borderColor: "var(--border-strong)",
+                color: "var(--text-secondary)",
+              }}
+            >
+              Reconnect
+            </a>
+          )}
           {share && (share.role === "holder" || share.canShare) && (
             <GhlSharePanel clientId={clientId} state={share} />
           )}
@@ -537,21 +573,25 @@ function InstallStep({
           <Result ok>
             Connected to {connectedLocationName} — receiving events
           </Result>
-          <p className="mt-2 text-xs" style={{ color: "var(--text-muted)" }}>
-            Events are already streaming from this sub-account. Re-installing
-            through the marketplace app is optional — it captures an OAuth token
-            for one-click reconnects.
-          </p>
-          <a
-            href={`/api/oauth/authorize?clientId=${clientId}`}
-            className="mt-3 inline-block rounded-[var(--radius-sm)] border px-3 py-2 text-[13px] font-medium"
-            style={{
-              borderColor: "var(--border-strong)",
-              color: "var(--text-secondary)",
-            }}
-          >
-            Install via marketplace app
-          </a>
+          {!readOnly && (
+            <>
+              <p className="mt-2 text-xs" style={{ color: "var(--text-muted)" }}>
+                Events are already streaming from this sub-account. Re-installing
+                through the marketplace app is optional — it captures an OAuth token
+                for one-click reconnects.
+              </p>
+              <a
+                href={`/api/oauth/authorize?clientId=${clientId}`}
+                className="mt-3 inline-block rounded-[var(--radius-sm)] border px-3 py-2 text-[13px] font-medium"
+                style={{
+                  borderColor: "var(--border-strong)",
+                  color: "var(--text-secondary)",
+                }}
+              >
+                Install via marketplace app
+              </a>
+            </>
+          )}
         </>
       ) : (
         <>
@@ -570,16 +610,24 @@ function InstallStep({
               . Stage changes are not being recorded.
             </p>
           )}
-          <a
-            href={`/api/oauth/authorize?clientId=${clientId}`}
-            className="btn-accent"
-          >
-            Install on a sub-account
-          </a>
-          <p className="mt-2 text-xs" style={{ color: "var(--text-muted)" }}>
-            You&rsquo;ll be sent to GoHighLevel to pick the sub-account, then
-            returned here. Pipeline stages import automatically.
-          </p>
+          {readOnly ? (
+            <p className="text-xs" style={{ color: "var(--text-muted)" }}>
+              Not installed on a sub-account.
+            </p>
+          ) : (
+            <>
+              <a
+                href={`/api/oauth/authorize?clientId=${clientId}`}
+                className="btn-accent"
+              >
+                Install on a sub-account
+              </a>
+              <p className="mt-2 text-xs" style={{ color: "var(--text-muted)" }}>
+                You&rsquo;ll be sent to GoHighLevel to pick the sub-account, then
+                returned here. Pipeline stages import automatically.
+              </p>
+            </>
+          )}
         </>
       )}
       {share && share.formerCopies > 0 && share.canManage && <PurgeCopies clientId={clientId} count={share.formerCopies} />}
@@ -1128,10 +1176,13 @@ function Result({ ok, children }: { ok: boolean; children: React.ReactNode }) {
 function GhlStep({
   clientId,
   initial,
+  readOnly,
   onDone,
 }: {
   clientId: string;
   initial: Props["initial"];
+  /** Shows the connected location, and no token form. */
+  readOnly: boolean;
   onDone: () => void;
 }) {
   const [locationId, setLocationId] = useState(initial.ghlLocationId);
@@ -1178,6 +1229,13 @@ function GhlStep({
       description="A Private Integration Token for this sub-account, plus its location ID."
       done={Boolean(initial.ghlLocationName)}
     >
+      {readOnly ? (
+        <p className="text-xs" style={{ color: "var(--text-muted)" }}>
+          {initial.ghlLocationId
+            ? `Location ID ${initial.ghlLocationId}.`
+            : "No location connected."}
+        </p>
+      ) : (
       <div className="flex flex-col gap-3">
         <Field
           label="Location ID"
@@ -1204,6 +1262,7 @@ function GhlStep({
           {busy ? "Verifying…" : "Verify & save"}
         </button>
       </div>
+      )}
       {result && <Result ok={result.ok}>{result.msg}</Result>}
     </Card>
   );
@@ -1227,12 +1286,19 @@ function StageStep({
   stages,
   tagMapping,
   share = null,
+  readOnly,
   onDone,
 }: {
   clientId: string;
   stages: StageRow[];
   tagMapping?: { allowed: boolean; mode: CrmMode };
   share?: SharePanelState | null;
+  /**
+   * Shows the mapping — pipelines still open and close — with no import,
+   * auto-map, ignore or save controls. "Re-import" is a GET that WRITES (it
+   * re-reads the stages from GoHighLevel and stores them), so it goes too.
+   */
+  readOnly: boolean;
   onDone: () => void;
 }) {
   /*
@@ -1406,12 +1472,14 @@ function StageStep({
       )}
 
       {view === "tags" ? (
-        <TagMappingPanel
-          clientId={clientId}
-          savedMode={savedMode}
-          onSaved={onDone}
-          sharedFrom={memberOf?.name ?? null}
-        />
+        <Inert when={readOnly}>
+          <TagMappingPanel
+            clientId={clientId}
+            savedMode={savedMode}
+            onSaved={onDone}
+            sharedFrom={memberOf?.name ?? null}
+          />
+        </Inert>
       ) : memberOf ? (
         <div>
           <p className="text-[13px]" style={{ color: "var(--text-secondary)" }}>
@@ -1441,7 +1509,7 @@ function StageStep({
           Pipeline stages on this page also count for {sharedWith.join(", ")}, so they&apos;re mapped once, here.
         </p>
       )}
-      {savedMode === "tags" && (
+      {savedMode === "tags" && !readOnly && (
         <SwitchToPipeline
           clientId={clientId}
           onSaved={() => {
@@ -1452,30 +1520,38 @@ function StageStep({
           }}
         />
       )}
-      <button
-        onClick={importStages}
-        disabled={busy}
-        className="rounded-[var(--radius-sm)] border px-3 py-2 text-[13px] font-medium disabled:opacity-50"
-        style={{
-          borderColor: "var(--border-strong)",
-          color: "var(--text-secondary)",
-        }}
-      >
-        {busy
-          ? "Working…"
-          : rows.length
-            ? "Re-import from GHL"
-            : "Import from GHL"}
-      </button>
+      {readOnly ? (
+        rows.length === 0 && (
+          <p className="text-xs" style={{ color: "var(--text-muted)" }}>
+            No pipeline stages imported yet.
+          </p>
+        )
+      ) : (
+        <button
+          onClick={importStages}
+          disabled={busy}
+          className="rounded-[var(--radius-sm)] border px-3 py-2 text-[13px] font-medium disabled:opacity-50"
+          style={{
+            borderColor: "var(--border-strong)",
+            color: "var(--text-secondary)",
+          }}
+        >
+          {busy
+            ? "Working…"
+            : rows.length
+              ? "Re-import from GHL"
+              : "Import from GHL"}
+        </button>
+      )}
 
       {rows.length > 0 && (
         <>
-          <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+          <div className={`${readOnly ? "" : "mt-3 "}flex flex-wrap items-center justify-between gap-2`}>
             <p className="text-[11px]" style={{ color: "var(--text-muted)" }}>
               {rows.length} stages across {groups.length} pipeline
               {groups.length === 1 ? "" : "s"} · {totalMapped} mapped
             </p>
-            {autoMappable > 0 && (
+            {autoMappable > 0 && !readOnly && (
               <button
                 onClick={() => autoMap()}
                 className="rounded-[var(--radius-sm)] border px-2.5 py-1 text-[12px] font-medium"
@@ -1536,6 +1612,7 @@ function StageStep({
                         total={total}
                       />
                     </button>
+                    {!readOnly && (
                     <div className="flex shrink-0 items-center gap-1.5">
                       {gAutoMappable > 0 && (
                         <button
@@ -1559,6 +1636,7 @@ function StageStep({
                         </button>
                       )}
                     </div>
+                    )}
                   </div>
 
                   {open && (
@@ -1602,6 +1680,7 @@ function StageStep({
                           </div>
                           <select
                             value={row.canonicalStage ?? ""}
+                            disabled={readOnly}
                             onChange={(e) =>
                               setCanonical(
                                 row.id,
@@ -1638,13 +1717,15 @@ function StageStep({
             </p>
           )}
 
-          <button
-            onClick={save}
-            disabled={busy}
-            className="mt-3 btn-accent disabled:opacity-50"
-          >
-            Save mapping
-          </button>
+          {!readOnly && (
+            <button
+              onClick={save}
+              disabled={busy}
+              className="mt-3 btn-accent disabled:opacity-50"
+            >
+              Save mapping
+            </button>
+          )}
         </>
       )}
 
@@ -1652,6 +1733,20 @@ function StageStep({
       </>
       )}
     </Card>
+  );
+}
+
+/**
+ * Read-only: what is inside still shows as it is set, with every control in
+ * it switched off by a disabled fieldset — for a panel with no read-only mode
+ * of its own. Otherwise renders its children as they are.
+ */
+function Inert({ when, children }: { when: boolean; children: React.ReactNode }) {
+  if (!when) return <>{children}</>;
+  return (
+    <fieldset disabled className="m-0 min-w-0 border-0 p-0">
+      {children}
+    </fieldset>
   );
 }
 
@@ -1696,6 +1791,7 @@ function StageBadge({
  */
 function MetaAccountsStep({
   clientId,
+  readOnly,
   accounts,
   onDone,
   onConnected,
@@ -1703,6 +1799,8 @@ function MetaAccountsStep({
   stash,
 }: {
   clientId: string;
+  /** Lists the attached accounts, with no connect, add or remove controls. */
+  readOnly: boolean;
   accounts: MetaAccountRow[];
   onDone: () => void;
   /** After a successful attach: drops the used-up sign-in from the URL. */
@@ -1828,17 +1926,24 @@ function MetaAccountsStep({
                   {a.timezone ?? "?"}
                 </div>
               </div>
-              <button
-                onClick={() => remove(a.id)}
-                disabled={busy}
-                className="shrink-0 text-xs hover:underline disabled:opacity-50"
-                style={{ color: "var(--status-critical)" }}
-              >
-                Remove
-              </button>
+              {!readOnly && (
+                <button
+                  onClick={() => remove(a.id)}
+                  disabled={busy}
+                  className="shrink-0 text-xs hover:underline disabled:opacity-50"
+                  style={{ color: "var(--status-critical)" }}
+                >
+                  Remove
+                </button>
+              )}
             </li>
           ))}
         </ul>
+      )}
+      {readOnly && live.length === 0 && (
+        <p className="text-xs" style={{ color: "var(--text-muted)" }}>
+          No Meta ad accounts attached.
+        </p>
       )}
 
       {/*
@@ -1851,7 +1956,7 @@ function MetaAccountsStep({
         <AttachedNotice summary={attachedSummary} one="ad account" many="ad accounts" />
       )}
 
-      {connectConfigured && !openStash && (
+      {connectConfigured && !openStash && !readOnly && (
         <div className="mb-4">
           {/*
             #166FE5, not Meta's headline #1877F2: white on the brand blue is
@@ -1900,6 +2005,7 @@ function MetaAccountsStep({
         />
       )}
 
+      {!readOnly && (
       <div className="flex flex-col gap-3">
         <Field
           label={live.length ? "Add another ad account ID" : "Ad account ID"}
@@ -1933,6 +2039,7 @@ function MetaAccountsStep({
           {busy ? "Verifying…" : "Verify & add"}
         </button>
       </div>
+      )}
 
       {msg && (
         <>
@@ -2391,6 +2498,7 @@ function GoogleAccountPicker({
 
 function GoogleAccountsStep({
   clientId,
+  readOnly,
   accounts,
   configured,
   stash,
@@ -2398,6 +2506,8 @@ function GoogleAccountsStep({
   onConnected,
 }: {
   clientId: string;
+  /** Lists the attached accounts, with no connect, add or remove controls. */
+  readOnly: boolean;
   accounts: GoogleAccountRow[];
   configured: boolean;
   stash: string | null;
@@ -2534,17 +2644,24 @@ function GoogleAccountsStep({
                       {a.customerId} · {a.currency ?? "?"} · {a.timezone ?? "?"}
                     </div>
                   </div>
-                  <button
-                    onClick={() => remove(a.id)}
-                    disabled={busy}
-                    className="shrink-0 text-xs hover:underline disabled:opacity-50"
-                    style={{ color: "var(--status-critical)" }}
-                  >
-                    Remove
-                  </button>
+                  {!readOnly && (
+                    <button
+                      onClick={() => remove(a.id)}
+                      disabled={busy}
+                      className="shrink-0 text-xs hover:underline disabled:opacity-50"
+                      style={{ color: "var(--status-critical)" }}
+                    >
+                      Remove
+                    </button>
+                  )}
                 </li>
               ))}
             </ul>
+          )}
+          {readOnly && live.length === 0 && (
+            <p className="text-xs" style={{ color: "var(--text-muted)" }}>
+              No Google Ads accounts attached.
+            </p>
           )}
 
           {/*
@@ -2558,7 +2675,7 @@ function GoogleAccountsStep({
             <AttachedNotice summary={attachedSummary} one="account" many="accounts" />
           )}
 
-          {!openStash && (
+          {!openStash && !readOnly && (
             <div className="mb-4">
               <a
                 href={`/api/oauth/google/authorize?clientId=${encodeURIComponent(clientId)}`}
@@ -2637,6 +2754,7 @@ function GoogleAccountsStep({
             />
           )}
 
+          {!readOnly && (
           <div className="flex flex-col gap-3">
             <Field
               label={live.length ? "Add another Customer ID" : "Customer ID"}
@@ -2670,6 +2788,7 @@ function GoogleAccountsStep({
               {busy ? "Verifying…" : "Verify & add"}
             </button>
           </div>
+          )}
 
           {msg && (
             <>
@@ -3034,6 +3153,7 @@ function TiktokAccountPicker({
  */
 function TiktokAccountsStep({
   clientId,
+  readOnly,
   accounts,
   onDone,
   onConnected,
@@ -3041,6 +3161,8 @@ function TiktokAccountsStep({
   stash,
 }: {
   clientId: string;
+  /** Lists the attached advertisers, with no connect or remove controls. */
+  readOnly: boolean;
   accounts: TiktokAccountRow[];
   onDone: () => void;
   /** After a successful attach: drops the used-up sign-in from the URL. */
@@ -3104,17 +3226,24 @@ function TiktokAccountsStep({
                   {a.advertiserId} · {a.currency ?? "?"} · {a.timezone ?? "?"}
                 </span>
               </div>
-              <button
-                onClick={() => remove(a.id)}
-                disabled={busy}
-                className="shrink-0 text-xs hover:underline disabled:opacity-50"
-                style={{ color: "var(--status-critical)" }}
-              >
-                Remove
-              </button>
+              {!readOnly && (
+                <button
+                  onClick={() => remove(a.id)}
+                  disabled={busy}
+                  className="shrink-0 text-xs hover:underline disabled:opacity-50"
+                  style={{ color: "var(--status-critical)" }}
+                >
+                  Remove
+                </button>
+              )}
             </li>
           ))}
         </ul>
+      )}
+      {readOnly && live.length === 0 && (
+        <p className="text-xs" style={{ color: "var(--text-muted)" }}>
+          No TikTok advertisers attached.
+        </p>
       )}
 
       {attachedSummary && (
@@ -3129,7 +3258,7 @@ function TiktokAccountsStep({
           client can run Meta and Google only.
         </p>
       ) : (
-        !openStash && (
+        !openStash && !readOnly && (
           <div>
             <a
               href={`/api/oauth/tiktok/authorize?clientId=${encodeURIComponent(clientId)}`}
@@ -3195,6 +3324,9 @@ function TiktokAccountsStep({
 /**
  * Waits for a real event rather than trusting that the URL was pasted.
  * Polls the health endpoint until `firstWebhookAt` is populated.
+ *
+ * With no URL (a role that may not change connections never receives it),
+ * the step says only whether events are arriving.
  */
 function WebhookStep({
   clientId,
@@ -3202,7 +3334,7 @@ function WebhookStep({
   firstWebhookAt,
 }: {
   clientId: string;
-  webhookUrl: string;
+  webhookUrl: string | null;
   firstWebhookAt: string | null;
 }) {
   const [received, setReceived] = useState(Boolean(firstWebhookAt));
@@ -3236,6 +3368,19 @@ function WebhookStep({
       description="In GHL: Automation → Workflows → new workflow → trigger 'Pipeline Stage Changed' → action 'Webhook'."
       done={received}
     >
+      {webhookUrl === null ? (
+        received ? (
+          <Result ok>
+            Webhook events are arriving — funnel history is recording.
+          </Result>
+        ) : (
+          <Result ok={false}>
+            No webhook event has arrived yet, so no pipeline history is being
+            recorded.
+          </Result>
+        )
+      ) : (
+      <>
       <div
         className="flex items-center gap-2 rounded-[var(--radius-sm)] border p-2"
         style={{
@@ -3284,6 +3429,8 @@ function WebhookStep({
             recorded, and it cannot be backfilled later.
           </p>
         </>
+      )}
+      </>
       )}
     </Card>
   );

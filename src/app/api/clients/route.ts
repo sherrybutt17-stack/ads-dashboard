@@ -9,6 +9,7 @@ import { listAdAccounts } from "@/lib/meta/accounts";
 import { quickHealth } from "@/lib/health";
 import { isValidTimeZone } from "@/lib/dates";
 import { getSessionUser, isAgencyOperator } from "@/lib/auth";
+import { ownAgencyDenied } from "@/lib/user-access";
 import { assertLocationIdAvailable } from "@/lib/ghl/oauth";
 import * as audit from "@/lib/audit";
 
@@ -68,6 +69,14 @@ export async function POST(req: NextRequest) {
   if (!isAgencyOperator(session)) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
+  /*
+   * 🔴 The new client is filed under the CALLER's agency (below). For a
+   * platform login that is Growth Guild's own — not an agency an assigned
+   * member works in, so their new client would 404 back at them — and only
+   * superadmins and admins run it (`mayRunOwnAgency`).
+   */
+  const refused = ownAgencyDenied(session, "add clients to Growth Guild's own account");
+  if (refused) return refused;
   const body = await req.json().catch(() => null);
   const parsed = CreateSchema.safeParse(body);
   if (!parsed.success) {

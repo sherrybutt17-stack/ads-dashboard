@@ -1,3 +1,5 @@
+import type { PlatformRole } from "@/lib/platform-roles";
+
 /**
  * Session cookie: an HMAC-signed, expiring token that identifies the logged-in
  * user AND carries their authorization (role + the client slugs they may see),
@@ -66,6 +68,16 @@ export interface SessionPayload {
   role: SessionRole;
   /** Client slugs a `client` user may access. Empty for staff (sees all). */
   slugs: string[];
+  /**
+   * Platform-team role and assigned agencies (`lib/platform-roles.ts`).
+   *
+   * 🔴 NEVER in the token: `getSessionUser` fills both from the database on
+   * every request, so a role change applies on the person's next click. A
+   * payload straight from `verifySessionToken` (the edge proxy) has neither,
+   * and nothing that enforces them reads that payload.
+   */
+  platformRole?: PlatformRole | null;
+  platformAgencyIds?: string[];
 }
 
 function authSecret(): string {

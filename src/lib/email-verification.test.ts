@@ -199,6 +199,8 @@ describe("sign-up and verification flow", () => {
     // working session on somebody else's address.
     expect(SIGNUP).not.toContain("createSessionToken");
     expect(SIGNUP).not.toContain("SESSION_COOKIE");
+    // The helper the sign-in steps share mints one just the same.
+    expect(SIGNUP).not.toContain("sessionResponse(");
   });
 
   it("🔴 creates the agency and its owner in one transaction", () => {
@@ -229,6 +231,10 @@ describe("sign-up and verification flow", () => {
      */
     expect(VERIFY_ROUTE).toContain("export async function POST");
     expect(VERIFY_ROUTE).not.toContain("export async function GET");
+  });
+
+  it("🔴 confirming an address issues no session — the password still has to be typed", () => {
+    expect(VERIFY_ROUTE).not.toMatch(/createSessionToken|cookies\.set|SESSION_COOKIE|sessionResponse\(/);
   });
 
   it("signs the new owner up as an agency, never as staff", () => {

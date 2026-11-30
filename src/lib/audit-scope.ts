@@ -1,7 +1,8 @@
-import { eq, type SQL } from "drizzle-orm";
+import { eq, inArray, type SQL } from "drizzle-orm";
 import { auditLog } from "@/db/schema";
 import { isCrossTenantRole } from "@/lib/client-scope";
 import type { SessionPayload } from "@/lib/session";
+import { platformAgencyScope, platformCan } from "@/lib/platform-roles";
 
 /**
  * Which audit entries a session may read.
@@ -27,9 +28,17 @@ export type AuditScope = SQL | undefined | "none";
 export function auditScope(session: SessionPayload | null): AuditScope {
   if (!session) return "none";
 
-  // Superadmin and staff read everything, untenanted rows included — a failed
-  // login for an unknown address is visible nowhere else.
-  if (isCrossTenantRole(session.role)) return undefined;
+  // A platform role with audit.view and every agency reads everything,
+  // untenanted rows included — a failed login for an unknown address is
+  // visible nowhere else. Assigned roles read their agencies' rows only.
+  if (isCrossTenantRole(session.role)) {
+    // Platform team: only roles that may read the audit log, within their agencies.
+    if (!platformCan(session, "audit.view")) return "none";
+    const scope = platformAgencyScope(session);
+    if (scope === "all") return undefined;
+    if (!scope || scope.length === 0) return "none";
+    return inArray(auditLog.agencyId, [...scope]);
+  }
 
   /*
    * Only the agency tier reads its own trail. A `client`-role login is a

@@ -2,7 +2,7 @@ import net from "node:net";
 
 import { drizzle as drizzleNeon } from "drizzle-orm/neon-serverless";
 import { drizzle as drizzlePg } from "drizzle-orm/node-postgres";
-import { Pool as NeonPool } from "@neondatabase/serverless";
+import { Pool as NeonPool, types as neonTypes } from "@neondatabase/serverless";
 import { Pool as PgPool } from "pg";
 import * as schema from "./schema";
 
@@ -42,6 +42,26 @@ const CONNECT_ATTEMPT_TIMEOUT_MS = 5_000;
 if (net.getDefaultAutoSelectFamilyAttemptTimeout() < CONNECT_ATTEMPT_TIMEOUT_MS) {
   net.setDefaultAutoSelectFamilyAttemptTimeout(CONNECT_ATTEMPT_TIMEOUT_MS);
 }
+
+/*
+ * The Neon driver bundles an old copy of pg-types whose `bytea` parser calls
+ * the deprecated `new Buffer()`, so every query returning a bytea column logs
+ * Node's DEP0005 warning (it shows up as a "Console Error" in the Next dev
+ * overlay). Postgres sends bytea as hex text (`\x0a1b…`) by default, so parse
+ * that with `Buffer.from` and leave every other type — and the rare legacy
+ * escape format — to the driver's own parsers.
+ *
+ * Registered globally rather than as a Pool `types` option: Drizzle passes its
+ * own per-query `types` (to keep dates as strings), which overrides the pool's
+ * and falls back to these global parsers for everything else.
+ */
+const BYTEA_OID = 17;
+const legacyByteaParser = neonTypes.getTypeParser(BYTEA_OID, "text");
+neonTypes.setTypeParser(BYTEA_OID, (value: string) =>
+  value.startsWith("\\x")
+    ? Buffer.from(value.slice(2), "hex")
+    : legacyByteaParser(value),
+);
 
 const globalForDb = globalThis as unknown as {
   db: ReturnType<typeof createDb> | undefined;

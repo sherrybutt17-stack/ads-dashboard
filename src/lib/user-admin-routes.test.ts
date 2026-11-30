@@ -123,7 +123,9 @@ describe("sending a new link", () => {
 
 describe("🔴 accepting an invite", () => {
   it("issues no session — sign-in stays the one route that mints them", () => {
-    expect(ACCEPT).not.toMatch(/createSessionToken|cookies\.set|SESSION_COOKIE/);
+    // `sessionResponse` (lib/login-session.ts) writes the cookie for the two
+    // sign-in steps; reaching for it here would mint one just the same.
+    expect(ACCEPT).not.toMatch(/createSessionToken|cookies\.set|SESSION_COOKIE|sessionResponse\(/);
   });
 
   it("writes through the compare-and-set, so a link cannot win twice", () => {
@@ -144,6 +146,10 @@ describe("🔴 a reset also confirms the address, through the same single-use wr
   it("uses setPasswordFromLink, not a bare password write", () => {
     expect(RESET).toMatch(/await setPasswordFromLink\(found\.user, password\)/);
     expect(RESET).not.toMatch(/setUserPassword/);
+  });
+
+  it("issues no session — the link would otherwise be as good as the password", () => {
+    expect(RESET).not.toMatch(/createSessionToken|cookies\.set|SESSION_COOKIE|sessionResponse\(/);
   });
 });
 

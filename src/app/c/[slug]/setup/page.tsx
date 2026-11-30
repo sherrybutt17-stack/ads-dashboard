@@ -5,6 +5,7 @@ import { pipelineStages } from "@/db/schema";
 import { getClientForSession, webhookUrlFor } from "@/lib/clients";
 import { runHealthChecks } from "@/lib/health";
 import { getSessionUser, isAgencyOperator, isSuperadmin } from "@/lib/auth";
+import { platformCan } from "@/lib/platform-roles";
 import { getInstallationForClient, isOauthConfigured } from "@/lib/ghl/oauth";
 import { listAdAccounts } from "@/lib/meta/accounts";
 import { listGoogleAccounts } from "@/lib/google/accounts";
@@ -76,6 +77,17 @@ export default async function SetupPage({
   const client = await getClientForSession(session, slug);
   if (!client) notFound();
 
+  /*
+   * 🔴 A platform role without `clients.edit` (support agent, engineer) reads
+   * this page to look into a problem, and changes nothing on it: every write
+   * from it is refused (`requestAllowedFor`), connection flows included. So it
+   * is shown the state, not the controls — and never the webhook URL, whose
+   * token is the GHL shared secret: holding it is enough to post leads and
+   * stage changes into this client's ledger. A sign-in coming back is not
+   * opened for it either; it could not have started one.
+   */
+  const readOnly = isSuperadmin(session) && !platformCan(session, "clients.edit");
+
   const stages = await db
     .select()
     .from(pipelineStages)
@@ -131,8 +143,25 @@ export default async function SetupPage({
       <main className="mx-auto w-full max-w-[900px] px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
         <PageTitle title="Connections" subtitle={client.name} />
         <div className="flex flex-col gap-5">
+        {readOnly && (
+          <p
+            role="note"
+            className="rounded-[var(--radius)] border px-4 py-3 text-[13px]"
+            style={{ borderColor: "var(--border-strong)", color: "var(--text-secondary)" }}
+          >
+            Your role can view this page but not change connections.
+          </p>
+        )}
         <HealthChecklist clientId={client.id} initial={health} />
 
+        {/*
+          Read-only: the settings around the wizard keep showing what is set,
+          with their controls switched off (`ReadOnlyWhen`), since a save from
+          this role could only be refused. The wizard hides its own controls,
+          leaving the stage lists openable; the health check stays live, since
+          re-testing is a read.
+        */}
+        <ReadOnlyWhen readOnly={readOnly}>
         <LeadSourceSettings
           clientId={client.id}
           initialMode={client.paidLeadFilter}
@@ -147,11 +176,13 @@ export default async function SetupPage({
           clientName={client.name}
           initial={branding}
         />
+        </ReadOnlyWhen>
 
         <SetupWizard
           clientId={client.id}
           slug={client.slug}
-          webhookUrl={webhookUrlFor(client)}
+          readOnly={readOnly}
+          webhookUrl={readOnly ? null : webhookUrlFor(client)}
           oauthAvailable={isOauthConfigured()}
           installation={
             installation
@@ -182,9 +213,9 @@ export default async function SetupPage({
             status: a.status,
           }))}
           metaConnectConfigured={isMetaConnectConfigured()}
-          metaStash={stash}
+          metaStash={readOnly ? null : stash}
           googleConfigured={isGoogleConfigured()}
-          googleStash={googleStash}
+          googleStash={readOnly ? null : googleStash}
           googleAccounts={googleAccounts.map((a) => ({
             id: a.id,
             customerId: a.customerId,
@@ -195,7 +226,7 @@ export default async function SetupPage({
             status: a.status,
           }))}
           tiktokConfigured={isTiktokConnectConfigured()}
-          tiktokStash={tiktokStash}
+          tiktokStash={readOnly ? null : tiktokStash}
           tiktokAccounts={tiktokAccounts.accounts.map((a) => ({
             id: a.id,
             advertiserId: a.advertiserId,
@@ -215,6 +246,7 @@ export default async function SetupPage({
           }))}
         />
 
+        <ReadOnlyWhen readOnly={readOnly}>
         <AlertSettings clientId={client.id} initial={alertDestination} />
 
         {/*
@@ -246,6 +278,8 @@ export default async function SetupPage({
           }
         />
 
+        {/* Nothing here but the button, so a role that can't press it doesn't see it. */}
+        {!readOnly && (
         <RemoveClient
           clientId={client.id}
           clientName={client.name}
@@ -261,8 +295,25 @@ export default async function SetupPage({
                 : null
           }
         />
+        )}
+        </ReadOnlyWhen>
         </div>
       </main>
     </AppShell>
+  );
+}
+
+/**
+ * Settings shown to a role that may not change them: the same components,
+ * with every control inside switched off by one disabled fieldset — so a
+ * button that could only be refused cannot be pressed, without each component
+ * needing a mode of its own. Laid out as the column it sits in.
+ */
+function ReadOnlyWhen({ readOnly, children }: { readOnly: boolean; children: React.ReactNode }) {
+  if (!readOnly) return <>{children}</>;
+  return (
+    <fieldset disabled className="m-0 flex min-w-0 flex-col gap-5 border-0 p-0">
+      {children}
+    </fieldset>
   );
 }

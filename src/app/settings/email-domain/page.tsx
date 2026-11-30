@@ -3,6 +3,7 @@ import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { agencies } from "@/db/schema";
 import { getSessionUser, isAgencyOperator } from "@/lib/auth";
+import { mayRunOwnAgency } from "@/lib/user-access";
 import { getAgencySettings } from "@/lib/branding-store";
 import { getUserById } from "@/lib/users";
 import { agencyEmailConfigured } from "@/lib/reports/email";
@@ -22,7 +23,8 @@ export const dynamic = "force-dynamic";
  * Settings → Email domain.
  *
  * Same guards as `/settings`: an agency operator, on a session that has an
- * agency. Everything shown is this agency's own row.
+ * agency — for the platform team, one with `home.manage`, since their agency
+ * is Growth Guild's. Everything shown is this agency's own row.
  *
  * ── The status is fresh when the page opens ────────────────────────────
  *
@@ -38,6 +40,7 @@ const RECHECK_AFTER_MS = 30_000;
 export default async function EmailDomainPage() {
   const session = await getSessionUser();
   if (!isAgencyOperator(session)) redirect("/");
+  if (!mayRunOwnAgency(session)) redirect("/team");
   if (!session!.agencyId) redirect("/");
   const agencyId = session!.agencyId;
 

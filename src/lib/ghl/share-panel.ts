@@ -2,6 +2,7 @@ import { sql } from "drizzle-orm";
 import { db } from "@/db";
 import type { Client } from "@/db/schema";
 import { isOperatorRole } from "@/lib/roles";
+import { isPlatformLogin, platformCan } from "@/lib/platform-roles";
 import type { SessionPayload } from "@/lib/session";
 import { trailingWindowInclusive } from "@/lib/dates";
 import { clientTags } from "@/lib/tag-funnel";
@@ -70,7 +71,9 @@ export interface SharePanelState {
 
 export async function loadSharePanel(client: Client, session: SessionPayload | null): Promise<SharePanelState> {
   // Any agency login, or Growth Guild: the agency decides who shares (18 Nov).
-  const manager = isOperatorRole(session?.role);
+  // Growth Guild's read-only roles (engineer, support agent) may look, not change.
+  const mayEdit = !isPlatformLogin(session) || platformCan(session, "clients.edit");
+  const manager = isOperatorRole(session?.role) && mayEdit;
   const share = client.ghlShareInstallationId ? await loadShareForClient(db, client.id) : null;
   const holderId = share?.holder.id ?? client.id;
 
@@ -90,7 +93,7 @@ export async function loadSharePanel(client: Client, session: SessionPayload | n
 
   const base: SharePanelState = {
     canManage: manager,
-    canEditTags: true,
+    canEditTags: mayEdit,
     role: share ? (share.holder.id === client.id ? "holder" : "member") : null,
     holder: holderRow ? { id: holderId, name: holderRow.name, slug: holderRow.slug } : null,
     canShare,

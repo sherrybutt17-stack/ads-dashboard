@@ -1,4 +1,5 @@
 import type { SessionPayload } from "@/lib/session";
+import { platformMaySeeAgency } from "@/lib/platform-roles";
 
 /**
  * May this session see this client? One rule, in one place, with no I/O.
@@ -60,7 +61,8 @@ export function sessionMaySeeClient(
   client: ScopableClient,
 ): boolean {
   if (!session) return false;
-  if (CROSS_TENANT_ROLES.has(session.role)) return true;
+  // Platform team: by role — all agencies, assigned ones, or none (no clients.view, or an unknown role).
+  if (CROSS_TENANT_ROLES.has(session.role)) return platformMaySeeAgency(session, client.agencyId);
   if (session.agencyId !== client.agencyId) return false;
   /*
    * An `agency` login sees every client its agency owns; a `client` login sees

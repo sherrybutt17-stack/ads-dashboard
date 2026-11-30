@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { createTestDb, type TestDb } from "@/lib/metrics/__testdb__/harness";
 import { COUNT_UNTRIMMED_SQL, headersToStore, trimStoredPlatformHeaders } from "./webhook-headers";
+import { REQUEST_METHOD_HEADER, REQUEST_PATH_HEADER, stampRequest } from "./request-stamp";
 
 describe("headersToStore", () => {
   it("drops Vercel's own headers and keeps what diagnoses a sender", () => {
@@ -24,6 +25,25 @@ describe("headersToStore", () => {
       "content-type": "application/json",
       "user-agent": "GHL",
     });
+  });
+
+  it("🔴 drops the proxy's method-and-path stamp — the path holds the client's webhook secret", () => {
+    // Stamped exactly as the proxy does it on the way in.
+    const secret = "wh_6f1c2b9e0d7a4c3b8e5f";
+    const stamped = stampRequest({
+      method: "post",
+      headers: new Headers({ "x-ghl-signature": "sig", "content-type": "application/json" }),
+      nextUrl: { pathname: `/api/webhooks/crm/${secret}` },
+    });
+    expect(stamped.get(REQUEST_PATH_HEADER)).toContain(secret); // the premise
+
+    const kept = headersToStore(stamped);
+    expect(kept).toEqual({ "x-ghl-signature": "sig", "content-type": "application/json" });
+    expect(kept).not.toHaveProperty(REQUEST_METHOD_HEADER);
+    expect(JSON.stringify(kept)).not.toContain(secret);
+
+    // Whatever case it arrives in.
+    expect(headersToStore(new Headers({ "X-Dash-Path": `/api/webhooks/crm/${secret}`, "X-Dash-Method": "POST" }))).toEqual({});
   });
 });
 

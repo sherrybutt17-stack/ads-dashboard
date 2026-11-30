@@ -116,6 +116,8 @@ CREATE TABLE users (
   status text NOT NULL DEFAULT 'active',
   last_login_at timestamptz,
   email_verified_at timestamptz,
+  platform_role text,
+  two_step_at timestamptz,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
   CONSTRAINT users_email_key UNIQUE (email)
@@ -835,6 +837,69 @@ CREATE TABLE ghl_installations (
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
   CONSTRAINT ghl_installations_location_key UNIQUE (location_id)
+);
+
+-- Platform team (0037). The CHECK is the database's half of the role rule:
+-- a value outside the list cannot be stored at all.
+ALTER TABLE users ADD CONSTRAINT users_platform_role_check CHECK (
+  platform_role IS NULL OR platform_role IN
+    ('superadmin', 'admin', 'support_lead', 'onboarding_specialist', 'support_agent', 'engineer')
+);
+
+CREATE TABLE platform_member_agencies (
+  user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  agency_id uuid NOT NULL REFERENCES agencies(id) ON DELETE CASCADE,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (user_id, agency_id)
+);
+
+CREATE TABLE login_challenges (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  code_hash text NOT NULL,
+  expires_at timestamptz NOT NULL,
+  attempts integer NOT NULL DEFAULT 0,
+  consumed_at timestamptz,
+  ip text,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  started_at timestamptz NOT NULL DEFAULT now(),
+  password_fp text
+);
+CREATE INDEX login_challenges_user_idx ON login_challenges (user_id, created_at DESC);
+
+-- Support tickets (0036).
+CREATE TYPE support_ticket_status AS ENUM ('open', 'in_progress', 'resolved');
+CREATE TYPE support_ticket_priority AS ENUM ('normal', 'high', 'urgent');
+
+CREATE TABLE support_tickets (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  number serial NOT NULL,
+  agency_id uuid NOT NULL REFERENCES agencies(id) ON DELETE CASCADE,
+  client_id uuid REFERENCES clients(id) ON DELETE SET NULL,
+  subject text NOT NULL,
+  category text NOT NULL DEFAULT 'other',
+  priority support_ticket_priority NOT NULL DEFAULT 'normal',
+  status support_ticket_status NOT NULL DEFAULT 'open',
+  created_by_user_id text,
+  created_by_name text,
+  created_by_email text,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  last_message_at timestamptz NOT NULL DEFAULT now(),
+  last_message_from_support boolean NOT NULL DEFAULT false,
+  resolved_at timestamptz
+);
+CREATE UNIQUE INDEX support_tickets_number_idx ON support_tickets (number);
+
+CREATE TABLE support_messages (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  ticket_id uuid NOT NULL REFERENCES support_tickets(id) ON DELETE CASCADE,
+  author_user_id text,
+  author_name text,
+  author_email text,
+  from_support boolean NOT NULL DEFAULT false,
+  body text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
 );
 `;
 

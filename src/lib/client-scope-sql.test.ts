@@ -159,6 +159,60 @@ const CASES: Array<{ label: string; session: SessionPayload; expect: string[] }>
     session: session({ role: "staff", agencyId: AGENCY_A }),
     expect: ROWS.map((r) => r.slug).sort(),
   },
+
+  /*
+   * The platform team, by role (`platform-roles.ts`). Every platform login
+   * lives in AGENCY_A here, as the team lives in Growth Guild's agency, so a
+   * role that leaked its home agency's clients would show up as an extra row.
+   */
+  {
+    label: "🔴 a superadmin with no stored platform role sees every agency",
+    session: session({ role: "superadmin", platformRole: null }),
+    expect: ROWS.map((r) => r.slug).sort(),
+  },
+  {
+    label: "an admin sees every agency",
+    session: session({ role: "superadmin", platformRole: "admin" }),
+    expect: ROWS.map((r) => r.slug).sort(),
+  },
+  {
+    label: "an engineer (read-only) still reads every agency",
+    session: session({ role: "superadmin", platformRole: "engineer" }),
+    expect: ROWS.map((r) => r.slug).sort(),
+  },
+  {
+    label: "🔴 a support agent sees only its assigned agency — not its home one",
+    session: session({ role: "superadmin", platformRole: "support_agent", platformAgencyIds: [AGENCY_B] }),
+    expect: ["borden", "cardinal"],
+  },
+  {
+    label: "an onboarding specialist assigned to both agencies sees both",
+    session: session({
+      role: "superadmin",
+      platformRole: "onboarding_specialist",
+      platformAgencyIds: [AGENCY_A, AGENCY_B],
+    }),
+    expect: ROWS.map((r) => r.slug).sort(),
+  },
+  {
+    label: "🔴 an assigned role with no agencies sees nothing",
+    session: session({ role: "superadmin", platformRole: "support_agent", platformAgencyIds: [] }),
+    expect: [],
+  },
+  {
+    label: "an assigned role with its agency list missing sees nothing",
+    session: session({ role: "superadmin", platformRole: "onboarding_specialist" }),
+    expect: [],
+  },
+  {
+    label: "🔴 a stored platform role this code does not know sees nothing",
+    session: session({
+      role: "superadmin",
+      platformRole: "owner" as SessionPayload["platformRole"],
+      platformAgencyIds: [AGENCY_A, AGENCY_B],
+    }),
+    expect: [],
+  },
 ];
 
 describe("clientScopeFilter", () => {
@@ -191,5 +245,21 @@ describe("clientScopeFilter", () => {
     expect(clientScopeFilter(session({ role: "staff" }))).toBeUndefined();
     expect(clientScopeFilter(session({ role: "agency" }))).toBeDefined();
     expect(clientScopeFilter(session({ role: "client" }))).toBeDefined();
+  });
+
+  it("🔴 narrows a platform login whose role limits it — never 'no filter'", () => {
+    /*
+     * `undefined` is the WHOLE table to Drizzle, so it belongs only to the
+     * all-agency roles. An assigned role, and one this code does not know,
+     * must come back as a real predicate.
+     */
+    const platform = (platformRole: unknown, platformAgencyIds?: string[]) =>
+      clientScopeFilter(
+        session({ role: "superadmin", platformRole: platformRole as SessionPayload["platformRole"], platformAgencyIds }),
+      );
+    expect(platform("engineer")).toBeUndefined();
+    expect(platform("support_agent", [AGENCY_B])).toBeDefined();
+    expect(platform("support_agent", [])).toBeDefined();
+    expect(platform("owner")).toBeDefined();
   });
 });

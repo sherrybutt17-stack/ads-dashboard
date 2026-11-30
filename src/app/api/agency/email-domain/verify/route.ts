@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getSessionUser, isAgencyOperator } from "@/lib/auth";
+import { ownAgencyDenied } from "@/lib/user-access";
 import { rateLimit } from "@/lib/rate-limit";
 import { DomainApiError } from "@/lib/email-domains/resend-domains";
 import { getAgencyDomain, toDomainView } from "@/lib/email-domains/store";
@@ -27,6 +28,9 @@ export async function POST() {
   if (!isAgencyOperator(session)) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
+  // For the platform team this agency is Growth Guild's: superadmins and admins only.
+  const refused = ownAgencyDenied(session);
+  if (refused) return refused;
   const agencyId = session!.agencyId;
   if (!agencyId) {
     return NextResponse.json({ error: "No agency on this session" }, { status: 409 });

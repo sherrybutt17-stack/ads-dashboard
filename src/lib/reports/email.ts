@@ -127,6 +127,13 @@ export class EmailError extends Error {
      * `sendForAgency`.
      */
     readonly providerStatus: number | null = null,
+    /**
+     * The provider's own name for the error, when it gave one (Resend:
+     * "rate_limit_exceeded", "daily_quota_exceeded", ...). One HTTP status can
+     * mean different things — a per-second limit and a used-up quota are both
+     * 429 — and only the name tells a moment's wait from a day's.
+     */
+    readonly providerCode: string | null = null,
   ) {
     super(message);
     this.name = "EmailError";
@@ -227,6 +234,7 @@ export async function sendEmail(
       // 401/403 is a bad key; 422 is usually an unverified sending domain.
       res.status === 401 || res.status === 403 || res.status === 422,
       res.status,
+      typeof body?.name === "string" ? body.name : null,
     );
   }
 

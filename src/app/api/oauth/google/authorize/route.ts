@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { randomBytes, createHmac } from "node:crypto";
-import { getSessionUser, isAgencyOperator } from "@/lib/auth";
+import { getSessionUser, isAgencyOperator, isSuperadmin } from "@/lib/auth";
+import { getClientByIdForSession } from "@/lib/clients";
+import { platformCan } from "@/lib/platform-roles";
 import {
   buildGoogleAuthorizeUrl,
   isGoogleConnectConfigured,
@@ -8,6 +10,8 @@ import {
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export const GOOGLE_STATE_COOKIE = "google_oauth_state";
 
@@ -29,8 +33,17 @@ export const GOOGLE_STATE_COOKIE = "google_oauth_state";
  * rebinds another tenant's ad accounts on callback.
  */
 export async function GET(req: NextRequest) {
-  if (!isAgencyOperator(await getSessionUser())) {
+  const session = await getSessionUser();
+  if (!isAgencyOperator(session)) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+  }
+  /*
+   * 🔴 Starting a flow rewires the client when it comes back, so it is a write
+   * however it arrives (a GET, from a link). A platform role that can't change
+   * clients is refused here, before anything is signed.
+   */
+  if (isSuperadmin(session) && !platformCan(session, "clients.edit")) {
+    return NextResponse.json({ error: "Your role can't change a client's connections." }, { status: 403 });
   }
   if (!isGoogleConnectConfigured()) {
     return NextResponse.json(
@@ -45,6 +58,16 @@ export async function GET(req: NextRequest) {
   const clientId = req.nextUrl.searchParams.get("clientId") ?? "";
   if (!clientId) {
     return NextResponse.json({ error: "clientId is required" }, { status: 400 });
+  }
+  /*
+   * 🔴 The client must be one this login may see. The callback trusts the
+   * signed state, so a client id signed here is a client the connection will
+   * be bound to — an agency login, or a platform member limited to some
+   * agencies, must not be able to sign one outside its own. The same 404 for
+   * "no such client" and "not yours", as the GoHighLevel flow answers.
+   */
+  if (!UUID.test(clientId) || !(await getClientByIdForSession(session, clientId))) {
+    return NextResponse.json({ error: "Client not found" }, { status: 404 });
   }
 
   const nonce = randomBytes(16).toString("hex");

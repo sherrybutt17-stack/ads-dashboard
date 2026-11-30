@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { getSessionUser, isAgencyOperator } from "@/lib/auth";
+import { ownAgencyDenied } from "@/lib/user-access";
 import {
   createUser,
   listUsersForAgency,
@@ -12,6 +13,7 @@ import { invitesConfigured } from "@/lib/invites";
 import { issueAccessLink } from "@/lib/access-links";
 import { rateLimit } from "@/lib/rate-limit";
 import * as audit from "@/lib/audit";
+import { isUniqueViolation, teamActor } from "@/lib/team";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -21,6 +23,13 @@ export async function GET() {
   if (!isAgencyOperator(session)) {
     return NextResponse.json({ error: "forbidden" }, { status: 403 });
   }
+  /*
+   * 🔴 For a platform login, "their own agency" is Growth Guild's, which holds
+   * every team member's login: personal data, and the list to aim a takeover
+   * at. Only `home.manage` reads it (see `mayRunOwnAgency`).
+   */
+  const refused = ownAgencyDenied(session, "see Growth Guild's logins");
+  if (refused) return refused;
   // Their own agency's team, not the platform's.
   return NextResponse.json({
     users: await listUsersForAgency(session!.agencyId),
@@ -50,6 +59,9 @@ export async function POST(req: NextRequest) {
   if (!isAgencyOperator(session)) {
     return NextResponse.json({ error: "forbidden" }, { status: 403 });
   }
+  // Same rule as reading the list: a login made here lands in Growth Guild's own agency.
+  const refused = ownAgencyDenied(session, "invite logins to Growth Guild's own account");
+  if (refused) return refused;
 
   const parsed = CreateSchema.safeParse(await req.json().catch(() => null));
   if (!parsed.success) {
@@ -110,6 +122,18 @@ export async function POST(req: NextRequest) {
         { status: 403 },
       );
     }
+    /*
+     * Platform-team logins are invited from Team & roles, which sets their
+     * role and enforces who may give it. Made here, one would carry no
+     * platform role — and no stored role reads as SUPERADMIN — so an admin
+     * could mint superadmins, which the team ladder forbids.
+     */
+    if (parsed.data.role === "superadmin" || parsed.data.role === "staff") {
+      return NextResponse.json(
+        { error: "Invite platform team members from Team & roles." },
+        { status: 403 },
+      );
+    }
 
     const user = await createUser({
       // Same rule as client creation: the tenant comes from the caller's
@@ -146,6 +170,8 @@ export async function POST(req: NextRequest) {
             : "all",
         // 🔴 Never the URL — it IS the credential until it is used.
         emailed: link?.emailed ?? false,
+        // Who did it: Team & roles' activity shows the actor.
+        ...(await teamActor(session!)),
       },
       ...audit.requestContext(req),
     });
@@ -158,8 +184,9 @@ export async function POST(req: NextRequest) {
       { status: 201 },
     );
   } catch (err) {
-    const msg = err instanceof Error ? err.message : "Failed";
-    const dup = /unique|duplicate/i.test(msg);
+    // Drizzle wraps the driver's error, so the message alone says "Failed
+    // query"; the unique violation (23505) is found in the cause chain.
+    const dup = isUniqueViolation(err);
     return NextResponse.json(
       {
         ok: false,

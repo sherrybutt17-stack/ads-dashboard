@@ -5,6 +5,7 @@ import { invitesConfigured, isPendingInvite } from "@/lib/invites";
 import { issueAccessLink } from "@/lib/access-links";
 import { rateLimit } from "@/lib/rate-limit";
 import * as audit from "@/lib/audit";
+import { teamActor } from "@/lib/team";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -89,7 +90,7 @@ export async function POST(
     targetId: user.id,
     agencyId: user.agencyId,
     // 🔴 Never the URL. It IS the credential until it is used or expires.
-    metadata: { email: user.email, emailed: link.emailed },
+    metadata: { email: user.email, role: user.role, emailed: link.emailed, ...(await teamActor(got.session)) },
     ...audit.requestContext(req),
   });
 

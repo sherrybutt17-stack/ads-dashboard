@@ -1,9 +1,12 @@
+import { redirect } from "next/navigation";
 import { listClientsForSession } from "@/lib/clients";
 import { listAdAccounts } from "@/lib/meta/accounts";
 import { googleAccountNamesForDisplay } from "@/lib/google/accounts";
 import { tiktokAdvertiserNamesForDisplay } from "@/lib/tiktok/accounts";
 import { quickHealth } from "@/lib/health";
-import { getSessionUser, isAgencyOperator } from "@/lib/auth";
+import { getSessionUser, isAgencyOperator, isSuperadmin } from "@/lib/auth";
+import { platformAgencyScope, platformCan } from "@/lib/platform-roles";
+import { mayRunOwnAgency, platformLandingPath } from "@/lib/user-access";
 import { AddClientButton } from "@/components/AddClientButton";
 import { BookRollupPanel } from "@/components/BookRollup";
 import { BookKpis } from "@/components/BookKpis";
@@ -22,7 +25,29 @@ export const dynamic = "force-dynamic";
 
 export default async function ClientsPage() {
   const session = await getSessionUser();
+  /*
+   * A platform role without `clients.view` has no client list to open, and
+   * must not land on the staff "Clients" page with its Add client pitch: it
+   * starts on the first page its role can open instead. No role lacks it
+   * today; this keeps the day one does from showing a page of locked doors.
+   */
+  if (isSuperadmin(session) && !platformCan(session, "clients.view")) {
+    redirect(platformLandingPath(session));
+  }
   const staff = isAgencyOperator(session);
+  /*
+   * 🔴 "Add client" files the new client under the session's OWN agency. For
+   * the platform team that is Growth Guild's — outside an assigned member's
+   * scope, so the client would vanish from their list the moment it was made
+   * — and the API refuses it without `home.manage` (`mayRunOwnAgency`).
+   */
+  const canAddClients = mayRunOwnAgency(session);
+  /*
+   * Removing a client is a write to an agency's book: the platform team's
+   * read-only roles (support agent, engineer) are refused it by the server, so
+   * the card does not offer it to them either.
+   */
+  const canRemoveClients = staff && (!isSuperadmin(session) || platformCan(session, "clients.edit"));
   /*
    * 🔴 Scoped at the QUERY, not only in the filter below.
    *
@@ -166,7 +191,7 @@ export default async function ClientsPage() {
     <AgencyShell
       session={session}
       brandName={brandName}
-      action={<AddClientButton />}
+      action={canAddClients ? <AddClientButton /> : undefined}
     >
       <main className="mx-auto w-full max-w-[1100px] px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
         <PageTitle
@@ -177,7 +202,11 @@ export default async function ClientsPage() {
         {headline && book && <BookKpis t={headline} days={book.days} />}
 
         {clients.length === 0 ? (
-          <EmptyState staff={staff} />
+          <EmptyState
+            staff={staff}
+            canAddClients={canAddClients}
+            assignedOnly={Array.isArray(platformAgencyScope(session))}
+          />
         ) : (
           <>
             {/*
@@ -202,7 +231,7 @@ export default async function ClientsPage() {
             {churn && (
               <ChurnRiskPanel report={churn.report} error={churn.error} />
             )}
-            <ClientCards clients={clients} staff={staff} />
+            <ClientCards clients={clients} staff={canRemoveClients} />
           </>
         )}
       </main>
@@ -210,7 +239,44 @@ export default async function ClientsPage() {
   );
 }
 
-function EmptyState({ staff }: { staff: boolean }) {
+function EmptyState({
+  staff,
+  canAddClients,
+  assignedOnly,
+}: {
+  staff: boolean;
+  /** May add a client here — an agency operator, or a platform role with `home.manage`. */
+  canAddClients: boolean;
+  /** A platform role that works only in the agencies it is assigned to. */
+  assignedOnly: boolean;
+}) {
+  if (staff && !canAddClients) {
+    /*
+     * A platform role that can't add clients: an empty list is a fact about
+     * the agencies it works in, not an invitation, so no hero and no button.
+     */
+    return (
+      <div
+        className="rounded-[var(--radius-lg)] border border-dashed p-10 text-center"
+        style={{ borderColor: "var(--border-strong)" }}
+      >
+        <h2
+          className="text-base font-semibold"
+          style={{ color: "var(--section-ink, var(--text-primary))" }}
+        >
+          No client accounts to show
+        </h2>
+        <p
+          className="mx-auto mt-2 max-w-md text-sm"
+          style={{ color: "var(--text-secondary)" }}
+        >
+          {assignedOnly
+            ? "No client accounts in your agencies yet. An admin chooses which agencies you work in, on Team & roles."
+            : "No agency has added a client account yet."}
+        </p>
+      </div>
+    );
+  }
   if (!staff) {
     return (
       <div

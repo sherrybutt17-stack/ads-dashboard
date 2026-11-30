@@ -10,6 +10,7 @@ import {
   type UserRole,
 } from "@/db/schema";
 import { hashPassword, verifyPassword } from "@/lib/crypto";
+import type { PlatformRole } from "@/lib/platform-roles";
 
 /**
  * User accounts: staff (see everything) and client (scoped to specific clients
@@ -49,6 +50,16 @@ export interface CreateUserInput {
   name?: string | null;
   /** Only meaningful for role === "client". */
   clientIds?: string[];
+  /**
+   * The platform-team role (`lib/platform-roles.ts`). Only stored for a
+   * `superadmin` / `staff` login; ignored for every other role.
+   *
+   * 🔴 Written in the SAME insert as the login, never in a second step. A
+   * platform login with no stored role reads as a full superadmin, so a role
+   * written afterwards would leave a window — and, if that second write
+   * failed, a permanent login — with every power on the platform.
+   */
+  platformRole?: PlatformRole | null;
 }
 
 
@@ -106,6 +117,8 @@ export async function createUser(input: CreateUserInput): Promise<User> {
         passwordHash: hashPassword(input.password || unusablePassword()),
         role: input.role,
         name: input.name?.trim() || null,
+        platformRole:
+          input.role === "superadmin" || input.role === "staff" ? (input.platformRole ?? null) : null,
         /*
          * 🔴 Stamped when a password is supplied, and this is the fix for a
          * lockout rather than a convenience.

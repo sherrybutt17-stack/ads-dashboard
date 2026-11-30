@@ -20,6 +20,19 @@ export interface UserRow {
    * `client-bundle.test.ts`, which enforces exactly that distinction.
    */
   role: UserRole;
+  /** A platform-team login's role as Team & roles names it ("Support agent"); null otherwise. */
+  roleLabel: string | null;
+  /** A platform-team login's agencies, as Team & roles words them ("Assigned"); null otherwise. */
+  agenciesLabel: string | null;
+  /** A platform-team login: invited, changed and removed in Team & roles. */
+  team: boolean;
+  /**
+   * Whether this viewer may act on the login at all — decided on the server
+   * by the same rules `requireUser` applies (`mayAdminister`, and for a
+   * platform-team login the team ladder), so a row never offers a button
+   * that would only 403.
+   */
+  manageable: boolean;
   name: string | null;
   status: "active" | "disabled";
   /** Invited and not yet set up. */
@@ -46,6 +59,9 @@ const inputStyle = {
   color: "var(--text-primary)",
 } as const;
 
+/** The roles this page can invite. */
+type InviteRole = "client" | "agency";
+
 /**
  * The roles the invite form offers, narrowest first.
  *
@@ -55,20 +71,17 @@ const inputStyle = {
  * a greyed button invites a support question about a permission the operator
  * cannot be granted.
  *
- * `staff` is left out on purpose. It is the pre-tenancy name for exactly what
- * `superadmin` means today — every check treats the two alike — and it is on
- * its way out of the codebase. Offering both asks the operator a question with
- * no answer. Existing `staff` logins still show and work.
+ * 🔴 `superadmin` and `staff` are never offered. Platform-team logins are
+ * invited from Team & roles, which sets their role; the API refuses both here
+ * (`POST /api/users`), so a button for either could only ever fail. Existing
+ * ones still show, with a note that Team & roles manages them.
  */
-const ROLE_ORDER: UserRole[] = ["client", "agency", "superadmin"];
+const ROLE_ORDER: InviteRole[] = ["client", "agency"];
 
-const ROLE_HELP: Record<UserRole, string> = {
+const ROLE_HELP: Record<InviteRole, string> = {
   client: "Sees only the dashboards you pick. Can't change any setup.",
   agency:
     "Runs your agency: every client, connections, setup and the client logins.",
-  superadmin:
-    "Everything, for every agency on this deployment, including the audit log and other admins.",
-  staff: "Legacy full access — the same as Superadmin.",
 };
 
 /** Only a `client` login is scoped to named dashboards; every other role is not. */
@@ -85,11 +98,7 @@ export function UsersManager({
 }: {
   users: UserRow[];
   clients: ClientOpt[];
-  /**
-   * Which roles this operator may hand out — from `assignableRoles`. Also who
-   * they may MANAGE: the server applies the same rule (`mayAdminister`), so a
-   * row whose role is not in here gets no action buttons that would only 403.
-   */
+  /** Which roles this operator may hand out — from `assignableRoles`. */
   assignable: UserRole[];
   /** To mark "you" and withhold the buttons that would lock you out. */
   currentUserId: string;
@@ -103,14 +112,15 @@ export function UsersManager({
   /*
    * On the shared password, nobody on the team has a login yet — and until one
    * does, any invite but your own is a step towards being locked out (see
-   * `countActivatedOperators`). So that session starts on the WIDEST role, the
-   * one you need for yourself. Everyone else starts on the narrowest, so the
-   * safest option is the one a distracted operator submits.
+   * `countActivatedOperators`). Your own is a Superadmin, made in Team & roles
+   * (the banner below says so). Here that session starts on the WIDEST role
+   * this page offers; everyone else starts on the narrowest, so the safest
+   * option is the one a distracted operator submits.
    */
   const firstRun = currentUserId === "shared";
-  const defaultRole: UserRole =
+  const defaultRole: InviteRole =
     (firstRun ? roleOptions[roleOptions.length - 1] : roleOptions[0]) ?? "client";
-  const [role, setRole] = useState<UserRole>(defaultRole);
+  const [role, setRole] = useState<InviteRole>(defaultRole);
   const [clientIds, setClientIds] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
@@ -150,7 +160,7 @@ export function UsersManager({
         setEmail("");
         setName("");
         setClientIds([]);
-        // Back to the narrowest role, or the next invite inherits "Superadmin".
+        // Back to the narrowest role, or the next invite inherits "Agency".
         setRole(roleOptions[0] ?? "client");
         router.refresh();
       } else if (res.ok) {
@@ -247,10 +257,13 @@ export function UsersManager({
           <strong style={{ color: "var(--text-primary)" }}>
             You&rsquo;re signed in with the temporary shared password.
           </strong>{" "}
-          Invite yourself first as <strong>Superadmin</strong>, open your link and
-          choose your password. The shared password stops working as soon as
-          someone on the team has set up a login — so do yours before anyone
-          else&rsquo;s, and keep your link until you have used it.
+          Invite yourself first as <strong>Superadmin</strong> on{" "}
+          <a href="/team" className="underline" style={{ color: "var(--text-primary)" }}>
+            Team &amp; roles
+          </a>
+          , open your link and choose your password. The shared password stops
+          working as soon as someone on the team has set up a login — so do yours
+          before anyone else&rsquo;s, and keep your link until you have used it.
         </section>
       )}
 
@@ -406,7 +419,7 @@ export function UsersManager({
             <tbody>
               {users.map((u) => {
                 const self = u.id === currentUserId;
-                const manageable = assignable.includes(u.role);
+                const manageable = u.manageable;
                 return (
                   <tr
                     key={u.id}
@@ -441,10 +454,10 @@ export function UsersManager({
                       )}
                     </td>
                     <td
-                      className="px-4 py-2.5 capitalize"
+                      className={`px-4 py-2.5${u.roleLabel ? "" : " capitalize"}`}
                       style={{ color: "var(--text-secondary)" }}
                     >
-                      {u.role}
+                      {u.roleLabel ?? u.role}
                     </td>
                     <td
                       className="px-4 py-2.5"
@@ -456,11 +469,12 @@ export function UsersManager({
                         agency admin a bare dash here — which renders as "access
                         to nothing" for someone who in fact sees everything.
                       */}
-                      {!needsClients(u.role)
-                        ? "All"
-                        : u.clients.length === 0
-                          ? DASH
-                          : u.clients.map((c) => c.name).join(", ")}
+                      {u.agenciesLabel ??
+                        (!needsClients(u.role)
+                          ? "All"
+                          : u.clients.length === 0
+                            ? DASH
+                            : u.clients.map((c) => c.name).join(", "))}
                     </td>
                     <td
                       className="px-4 py-2.5"
@@ -511,6 +525,10 @@ export function UsersManager({
                             </>
                           )}
                         </div>
+                      ) : u.team ? (
+                        <span className="text-xs" style={{ color: "var(--text-muted)" }}>
+                          Managed in Team &amp; roles
+                        </span>
                       ) : (
                         <span className="text-xs" style={{ color: "var(--text-muted)" }}>
                           {DASH}

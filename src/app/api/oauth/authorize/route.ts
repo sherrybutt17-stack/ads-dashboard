@@ -1,12 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
 import { randomBytes, createHmac } from "node:crypto";
 import { buildAuthorizeUrl, isOauthConfigured } from "@/lib/ghl/oauth";
-import { getSessionUser, isAgencyOperator } from "@/lib/auth";
+import { getSessionUser, isAgencyOperator, isSuperadmin } from "@/lib/auth";
+import { platformCan } from "@/lib/platform-roles";
 import { getClientByIdForSession } from "@/lib/clients";
 import { shareRoleOf } from "@/lib/ghl/share-actions";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
  * Kick off the GHL OAuth install.
@@ -26,6 +29,14 @@ export async function GET(req: NextRequest) {
   if (!isAgencyOperator(session)) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
+  /*
+   * 🔴 Starting a flow rewires the client when it comes back, so it is a write
+   * however it arrives (a GET, from a link). A platform role that can't change
+   * clients is refused here, before anything is signed.
+   */
+  if (isSuperadmin(session) && !platformCan(session, "clients.edit")) {
+    return NextResponse.json({ error: "Your role can't change a client's connections." }, { status: 403 });
+  }
   if (!isOauthConfigured()) {
     return NextResponse.json(
       {
@@ -44,7 +55,8 @@ export async function GET(req: NextRequest) {
    * Same 404 for "no such client" and "not yours".
    */
   if (clientId) {
-    const client = await getClientByIdForSession(session, clientId);
+    // Not a uuid is not a client: answered as one, rather than as a database error.
+    const client = UUID.test(clientId) ? await getClientByIdForSession(session, clientId) : null;
     if (!client) return NextResponse.json({ error: "Client not found" }, { status: 404 });
     // A member of a shared sub-account connects through its holder.
     const role = client.ghlShareInstallationId ? await shareRoleOf(client.id) : null;

@@ -2,6 +2,7 @@ import { and, eq, inArray, sql, type SQL } from "drizzle-orm";
 import { clients } from "@/db/schema";
 import { isCrossTenantRole } from "@/lib/client-scope";
 import type { SessionPayload } from "@/lib/session";
+import { platformAgencyScope, platformCan } from "@/lib/platform-roles";
 
 /**
  * The tenant rule again, as SQL — narrowing only, never the decision.
@@ -37,7 +38,14 @@ export function clientScopeFilter(session: SessionPayload): SQL | undefined {
    * so a cross-tenant role composes with a caller's own WHERE cleanly instead
    * of appending a redundant clause to every query.
    */
-  if (isCrossTenantRole(session.role)) return undefined;
+  if (isCrossTenantRole(session.role)) {
+    // Platform team: by role — every agency, assigned ones, or none (no clients.view, or an unknown role).
+    if (!platformCan(session, "clients.view")) return sql`false`;
+    const scope = platformAgencyScope(session);
+    if (scope === "all") return undefined;
+    if (!scope || scope.length === 0) return sql`false`;
+    return inArray(clients.agencyId, [...scope]);
+  }
 
   /*
    * No tenant, no rows — and specifically not a crash.

@@ -3,6 +3,7 @@ import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { agencies } from "@/db/schema";
 import { getSessionUser, isAgencyOperator } from "@/lib/auth";
+import { mayRunOwnAgency } from "@/lib/user-access";
 import { getAgencySettings } from "@/lib/branding-store";
 import { AgencySettingsForm } from "@/components/AgencySettingsForm";
 import { AgencyShell } from "@/components/AgencyShell";
@@ -22,6 +23,8 @@ export const dynamic = "force-dynamic";
 export default async function AgencySettingsPage() {
   const session = await getSessionUser();
   if (!isAgencyOperator(session)) redirect("/");
+  // Platform team: Growth Guild's own settings are for superadmins and admins.
+  if (!mayRunOwnAgency(session)) redirect("/team");
 
   /*
    * The shared-password bootstrap has a role but no tenant, so there is no row

@@ -243,6 +243,23 @@ describe("sendEmail — the from/reply overrides and the agency account", () => 
     const before = await sendEmail(MSG).catch((e) => e);
     expect(before.providerStatus).toBeNull();
   });
+
+  it("keeps the provider's error name: a per-second limit and a used-up quota are both 429", async () => {
+    stubFetch(async () =>
+      ({
+        ok: false,
+        status: 429,
+        json: async () => ({ name: "daily_quota_exceeded", message: "You have exceeded your daily email sending quota." }),
+      }) as unknown as Response,
+    );
+    const quota = await sendEmail(MSG).catch((e) => e);
+    expect(quota.providerStatus).toBe(429);
+    expect(quota.providerCode).toBe("daily_quota_exceeded");
+
+    stubFetch(async () => ({ ok: false, status: 502, json: async () => { throw new Error("not json"); } }) as unknown as Response);
+    const unnamed = await sendEmail(MSG).catch((e) => e);
+    expect(unnamed.providerCode).toBeNull();
+  });
 });
 
 describe("renderReportEmail", () => {

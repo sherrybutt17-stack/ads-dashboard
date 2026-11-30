@@ -2,7 +2,8 @@ import type { CSSProperties } from "react";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { listAuditEntries, type AuditView } from "@/lib/audit";
-import { getSessionUser, isAgencyOperator } from "@/lib/auth";
+import { getSessionUser, isAgencyOperator, isSuperadmin } from "@/lib/auth";
+import { platformCan } from "@/lib/platform-roles";
 import { DASH } from "@/lib/metrics/compute";
 import { AgencyShell } from "@/components/AgencyShell";
 import { PageTitle } from "@/components/PageTitle";
@@ -134,6 +135,9 @@ export default async function AuditPage({
    */
   const session = await getSessionUser();
   if (!isAgencyOperator(session)) redirect("/");
+  // Platform roles without the audit log (support agent, onboarding
+  // specialist) would only see an empty page: send them where they work.
+  if (isSuperadmin(session) && !platformCan(session, "audit.view")) redirect("/team");
 
   const { cat } = await searchParams;
   const category = CATEGORIES.some((c) => c.key === cat) ? (cat ?? "") : "";
