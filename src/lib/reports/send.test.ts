@@ -354,11 +354,13 @@ describe("sendScheduledReport — refusals", () => {
     expect(await sends()).toHaveLength(0);
   });
 
-  it("🔴 does nothing before the local send hour", async () => {
-    // 13:00Z is 06:00 in LA, before the 08:00 send hour. (06:00Z would be 23:00
-    // the previous LOCAL day — already past it, which is how this test first
-    // got written the wrong way round.)
-    const tooEarly = new Date("2026-08-05T13:00:00Z");
+  it("🔴 does nothing before the period's send time", async () => {
+    // 13:00Z on the 1st is 06:00 in LA, before July's report is due at 08:00
+    // that day. (06:00Z would be 23:00 the previous LOCAL day — which is how
+    // this test first got written the wrong way round.) Not the 5th any more:
+    // by then July's send time is days gone, and a send time the cron missed
+    // sends at the next run, whatever the hour.
+    const tooEarly = new Date("2026-08-01T13:00:00Z");
 
     const res = await mod.sendScheduledReport(client(), schedule({ sendHour: 8 }), tooEarly);
 
@@ -378,7 +380,7 @@ describe("sendScheduledReport — refusals", () => {
     const refused = [
       await mod.sendScheduledReport(client(), schedule({ enabled: false }), NOW),
       await mod.sendScheduledReport(client(), schedule({ recipients: [] }), NOW),
-      await mod.sendScheduledReport(client(), schedule(), new Date("2026-08-05T13:00:00Z")),
+      await mod.sendScheduledReport(client(), schedule(), new Date("2026-08-01T13:00:00Z")),
     ];
     const first = await mod.sendScheduledReport(client(), schedule(), NOW);
     if (!first.sent) throw new Error("expected the first send to go out");
@@ -399,6 +401,54 @@ describe("sendScheduledReport — refusals", () => {
       "email not configured",
     ]);
     for (const r of refused) expect(r).not.toHaveProperty("failed", true);
+  });
+});
+
+describe("sendScheduledReport — Send now (manual)", () => {
+  const EARLY = new Date("2026-08-01T13:00:00Z"); // the 1st, 06:00 in LA
+
+  it("🔴 sends at once, before the send hour", async () => {
+    // It used to answer "too_early" — in red, on a button that says "now".
+    expect(await mod.sendScheduledReport(client(), schedule(), EARLY)).toMatchObject({
+      sent: false,
+      reason: "too_early",
+    });
+    const res = await mod.sendScheduledReport(client(), schedule(), EARLY, { manual: true });
+    expect(res.sent).toBe(true);
+    if (res.sent) expect(res.period.label).toBe("July 2026");
+    expect(sent).toHaveLength(1);
+  });
+
+  it("🔴 ignores a pointer that marks a period passed over, and still sends it only once", async () => {
+    /*
+     * Switching a schedule on moves its pointer past last period without
+     * that period having gone anywhere (`startPointer`). The schedule must
+     * respect that; "Send now" must not — and the claim still allows one.
+     */
+    const startedAfterJuly = schedule({ lastSentPeriod: "2026-07-31" });
+    expect(await mod.sendScheduledReport(client(), startedAfterJuly, NOW)).toMatchObject({
+      sent: false,
+      reason: "already_sent",
+    });
+    const res = await mod.sendScheduledReport(client(), startedAfterJuly, NOW, { manual: true });
+    expect(res.sent).toBe(true);
+    const again = await mod.sendScheduledReport(client(), startedAfterJuly, NOW, { manual: true });
+    expect(again).toMatchObject({ sent: false, reason: "already claimed by another run" });
+    expect(sent).toHaveLength(1);
+  });
+
+  it("🔴 never moves the schedule's pointer backwards", async () => {
+    // A weekly pointer at Sunday 2 Aug, and a monthly "Send now" of July,
+    // whose key (31 Jul) is older: the pointer stays where it was.
+    await run(`UPDATE report_schedules SET last_sent_period = '2026-08-02'`);
+    const res = await mod.sendScheduledReport(
+      client(),
+      schedule({ lastSentPeriod: "2026-08-02" }),
+      NOW,
+      { manual: true },
+    );
+    expect(res.sent).toBe(true);
+    expect((await schedRow()).last_sent_period).toBe("2026-08-02");
   });
 });
 

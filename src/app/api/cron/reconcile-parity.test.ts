@@ -191,6 +191,26 @@ describe("Vercel's cron slots", () => {
     const slots = crons.map((c) => `${c.path} ${c.schedule}`);
     expect(new Set(slots).size).toBe(slots.length);
   });
+
+  it("🔴 report emails have a Vercel slot in every UTC hour", () => {
+    /*
+     * A schedule's send hour is on the CLIENT's clock, so any UTC hour is
+     * somebody's 09:00. With GitHub's scheduler as the only trigger, reports.yml
+     * started about three of its twenty-four daily runs (Nov–Dec 2026), and a
+     * 09:00 report went out whenever it next ran — up to ten hours late.
+     */
+    const hours = crons
+      .filter((c) => c.path === "/api/cron/reports")
+      .map((c) => Number(c.schedule.split(" ")[1]));
+    expect([...new Set(hours)].sort((a, b) => a - b)).toEqual(
+      Array.from({ length: 24 }, (_, h) => h),
+    );
+  });
+
+  it("stays inside Vercel's limit of 100 crons a project", () => {
+    // Over it, the deploy fails rather than running fewer.
+    expect(crons.length).toBeLessThanOrEqual(100);
+  });
 });
 
 describe("the schedule actually calls them", () => {

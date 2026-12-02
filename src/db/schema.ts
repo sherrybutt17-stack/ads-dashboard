@@ -2659,8 +2659,10 @@ export const reportSchedules = pgTable(
     recipients: text("recipients").array().notNull().default([]),
 
     /**
-     * `period.key` of the last successful send — the end date of the period,
-     * not the instant it was sent.
+     * The schedule's pointer: `period.key` (the end date) of the last period it
+     * is done with — sent, or passed over because the schedule was switched on
+     * after that period's send time (`startPointer` in reports/schedule.ts).
+     * Moves forwards only. What actually went out is in `report_sends`.
      *
      * 🔴 Keyed by PERIOD rather than by time, so a cron firing five times in an
      * hour sends once. A timestamp would only tell us when we last tried, which

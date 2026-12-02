@@ -21,12 +21,16 @@ import { sweepShares, type SweepSummary } from "@/lib/ghl/share-sweep";
  * partial unique index on (client, platform, period) and the row is claimed
  * before the email is sent.
  *
- * ── 🔴 Which is why it can live on GitHub Actions ─────────────────────
+ * ── 🔴 Triggered hourly by Vercel, with GitHub Actions as the backup ───
  *
- * Vercel Hobby permits one cron per day and both slots are already spent on the
- * Meta and Google reconciles. An hourly schedule is what makes per-timezone send
- * hours work at all, so this runs from GitHub Actions with `CRON_SECRET` as a
- * repo secret — the same arrangement already in place for the reconciles.
+ * An hourly trigger is what makes per-timezone send hours work at all. This
+ * used to run from GitHub Actions alone (reports.yml, "5 * * * *"), whose
+ * scheduler started about three of its twenty-four daily runs (Nov–Dec 2026),
+ * eight to ten hours apart — so "09:00" meant whenever GitHub next got round
+ * to it. Vercel's Hobby plan allows a hundred crons a project, each once a
+ * day and fired within its hour, so vercel.json now carries one slot per UTC
+ * hour (24), and the workflow stays as the extra trigger. Two triggers in one
+ * hour cost nothing: the second finds its period already claimed.
  */
 
 export const runtime = "nodejs";

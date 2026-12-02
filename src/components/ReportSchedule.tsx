@@ -1,9 +1,12 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { TZDate } from "@date-fns/tz";
+import { format } from "date-fns";
 import { Icon } from "@/components/Icon";
 import { SenderLine } from "@/components/SenderLine";
 import type { SenderSummary } from "@/lib/email-domains/identity";
+import { periodLabel, startPointer, upcomingSend } from "@/lib/reports/schedule";
 
 /**
  * Emailing this client their report on a schedule.
@@ -12,9 +15,13 @@ import type { SenderSummary } from "@/lib/email-domains/identity";
  *
  * Three things, because each one is a way this quietly fails:
  *
- *   · **What the next email will cover.** A monthly schedule sends the previous
- *     complete month, not the last thirty days. Someone enabling it on the 15th
- *     is entitled to know that nothing goes out until the 1st.
+ *   · **When the next email goes, and what it covers** — a date and a time,
+ *     worked out by the same functions the cron runs. A monthly schedule sends
+ *     the previous complete month on the 1st; someone enabling it on the 15th
+ *     is entitled to know that nothing goes out until then. This line used to
+ *     name only a period — "Next email covers 23 Nov – 29 Nov 2026 — already
+ *     sent" — and never said when, which is how a schedule switched on during
+ *     a Tuesday came to email last week's report that afternoon unannounced.
  *   · **Whether the sender domain will actually deliver.** Mail from an
  *     unauthenticated domain is filed as spam, and a report sitting in a junk
  *     folder is worse than one never sent — the agency believes it arrived and
@@ -38,10 +45,35 @@ interface Loaded {
   schedule: Schedule | null;
   configured: boolean;
   senderProblem: string | null;
-  nextPeriod: { label: string; startKey: string; endKey: string } | null;
-  alreadySent: boolean;
+  /** The last email this schedule actually sent, from `report_sends`. */
+  lastSend?: { sentAt: string; periodStart: string; periodEnd: string } | null;
   /** Whose address the report would leave from. */
   sender?: SenderSummary | null;
+}
+
+/**
+ * "Mon 7 Dec at 09:00", on the client's clock.
+ *
+ * Never throws: a timezone the browser cannot read makes the date invalid, and
+ * `format` throws on an invalid date — which in a render takes the whole Setup
+ * page down with it. The server-side copy of this text would merely 500.
+ */
+function when(at: Date | string, timezone: string, withYear = false): string {
+  try {
+    return format(
+      new TZDate(new Date(at), timezone),
+      withYear ? "EEE d MMM yyyy 'at' HH:mm" : "EEE d MMM 'at' HH:mm",
+    );
+  } catch {
+    return new Date(at).toUTCString();
+  }
+}
+
+/** A recipient list compared as the server stores it: trimmed, lowercased, deduplicated. */
+function sameRecipients(a: string[], b: string[]) {
+  const norm = (list: string[]) =>
+    [...new Set(list.map((r) => r.trim().toLowerCase()).filter(Boolean))].sort().join(",");
+  return norm(a) === norm(b);
 }
 
 const EMPTY: Schedule = {
@@ -68,7 +100,27 @@ export function ReportSchedule({
   const [draft, setDraft] = useState<Schedule>(EMPTY);
   const [recipientText, setRecipientText] = useState("");
   const [busy, setBusy] = useState<null | "save" | "send">(null);
-  const [note, setNote] = useState<{ kind: "ok" | "bad"; text: string } | null>(null);
+  // "info": nothing was sent and nothing is wrong — a report already gone out.
+  const [note, setNote] = useState<{ kind: "ok" | "bad" | "info"; text: string } | null>(null);
+  // The clock the "next email" line reads. State rather than a call during
+  // render, so a render stays pure; refreshed with every load and save.
+  const [now, setNow] = useState(() => Date.now());
+
+  /*
+   * 🔴 Kept current while the page is open. A panel loaded at 08:40 and edited
+   * at 09:10 otherwise previews the clock of 08:40, and promises "Mon 7 Dec at
+   * 09:00" for a week that saving at 09:10 passes over. Read in an interval
+   * and an event listener — never during render.
+   */
+  useEffect(() => {
+    const tick = () => setNow(Date.now());
+    const timer = setInterval(tick, 30_000);
+    document.addEventListener("visibilitychange", tick);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", tick);
+    };
+  }, []);
 
   /*
    * 🔴 A failed load must not look like "no schedule here".
@@ -103,6 +155,7 @@ export function ReportSchedule({
         // can legitimately clear the error anyway.
         setLoadError(false);
         setLoaded(json);
+        setNow(Date.now());
         const s = json.schedule ?? EMPTY;
         setDraft(s);
         setRecipientText((s.recipients ?? []).join(", "));
@@ -142,7 +195,14 @@ export function ReportSchedule({
         setNote({ kind: "bad", text: json.error ?? "Could not save." });
         return;
       }
-      if (json.schedule) setDraft(json.schedule);
+      if (json.schedule) {
+        setDraft(json.schedule);
+        // What is saved now, so the form reads as saved rather than edited.
+        setLoaded((l) => (l ? { ...l, schedule: json.schedule } : l));
+      }
+      // Read the panel back: a send changes "Last sent", which only the server
+      // knows, and the load also resets the clock the "Next email" line reads.
+      setReloadKey((k) => k + 1);
       if (sendNow) {
         setNote(
           json.sent
@@ -150,7 +210,7 @@ export function ReportSchedule({
                 kind: "ok",
                 text: `Sent ${json.period} to ${json.recipients} recipient${json.recipients === 1 ? "" : "s"}.`,
               }
-            : { kind: "bad", text: json.error ?? "Nothing to send." },
+            : { kind: json.alreadySent ? "info" : "bad", text: json.error ?? "Nothing to send." },
         );
       } else {
         setNote({ kind: "ok", text: "Saved." });
@@ -187,6 +247,68 @@ export function ReportSchedule({
   if (!loaded) return null;
 
   const blocked = !loaded.configured || Boolean(loaded.senderProblem);
+
+  /** Any edit makes the last "Saved." stale, so it goes. */
+  function edit(patch: Partial<Schedule>) {
+    setDraft({ ...draft, ...patch });
+    setNote(null);
+  }
+
+  const saved = loaded.schedule;
+  const dirty =
+    draft.enabled !== (saved ?? EMPTY).enabled ||
+    draft.cadence !== (saved ?? EMPTY).cadence ||
+    draft.sendHour !== (saved ?? EMPTY).sendHour ||
+    draft.linkTtlDays !== (saved ?? EMPTY).linkTtlDays ||
+    !sameRecipients(recipients, (saved ?? EMPTY).recipients ?? []);
+
+  /*
+   * 🔴 The next email, for the form AS EDITED: where saving it would leave the
+   * schedule's pointer (`startPointer`), then the first send after it
+   * (`upcomingSend`) — the functions the server and the cron run, so this
+   * line cannot promise a time the cron does not keep. With the box unticked
+   * it answers "and if I switch it on?".
+   */
+  let next: ReturnType<typeof upcomingSend> | null = null;
+  try {
+    next = upcomingSend(
+      {
+        cadence: draft.cadence,
+        timezone,
+        sendHour: draft.sendHour,
+        lastSentKey: startPointer(
+          {
+            before: saved
+              ? {
+                  enabled: draft.enabled ? saved.enabled : false,
+                  cadence: saved.cadence,
+                  lastSentKey: saved.lastSentPeriod,
+                  hasRecipients: (saved.recipients ?? []).length > 0,
+                }
+              : null,
+            after: {
+              enabled: true,
+              cadence: draft.cadence,
+              sendHour: draft.sendHour,
+              /*
+               * As it will be once it CAN send. With no address the line says
+               * so instead of a date; computing it as "not able to send" left
+               * the pointer behind and previewed a catch-up of last period.
+               */
+              hasRecipients: true,
+            },
+            timezone,
+          },
+          new Date(now),
+        ),
+      },
+      new Date(now),
+    );
+  } catch {
+    // An unreadable timezone: say less rather than take the page down.
+    next = null;
+  }
+  const nextWhen = next ? when(next.at, timezone) : null;
 
   return (
     <section className="card p-5" aria-label="Scheduled report">
@@ -237,24 +359,38 @@ export function ReportSchedule({
             type="checkbox"
             checked={draft.enabled}
             disabled={blocked || busy !== null}
-            onChange={(e) => setDraft({ ...draft, enabled: e.target.checked })}
+            onChange={(e) => edit({ enabled: e.target.checked })}
             className="mt-0.5"
           />
           <span style={{ color: "var(--text-primary)" }}>
             Send automatically
             <span className="block text-[11.5px]" style={{ color: "var(--text-muted)" }}>
-              {loaded.nextPeriod ? (
+              {/*
+                A date, a time and a period. A monthly schedule covers the
+                previous COMPLETE month — someone switching this on mid-month
+                should not be waiting for an email that is not due yet.
+              */}
+              {!next ? (
+                draft.enabled ? "On." : "Off."
+              ) : draft.enabled && recipients.length === 0 ? (
+                // The cron sends nothing without a recipient — so no date.
+                "Nothing is sent until you add an email address below."
+              ) : draft.enabled && next.overdue ? (
                 <>
-                  {/*
-                    Naming the period is the point. A monthly schedule covers the
-                    previous COMPLETE month — someone switching this on mid-month
-                    should not be waiting for an email that is not due yet.
-                  */}
-                  Next email covers <strong>{loaded.nextPeriod.label}</strong>
-                  {loaded.alreadySent && " — already sent"}
+                  Next email <strong style={{ color: "var(--text-secondary)" }}>due now</strong>, going
+                  out on the next hourly run, covering {next.period.label}.
+                </>
+              ) : draft.enabled ? (
+                <>
+                  Next email <strong style={{ color: "var(--text-secondary)" }}>{nextWhen}</strong>{" "}
+                  ({timezone}), covering {next.period.label}.
                 </>
               ) : (
-                "Save to see what the next email will cover."
+                <>
+                  Off. Switched on, the first email would go{" "}
+                  <strong style={{ color: "var(--text-secondary)" }}>{nextWhen}</strong> ({timezone}),
+                  covering {next.period.label}.
+                </>
               )}
             </span>
           </span>
@@ -266,9 +402,7 @@ export function ReportSchedule({
             <select
               value={draft.cadence}
               disabled={busy !== null}
-              onChange={(e) =>
-                setDraft({ ...draft, cadence: e.target.value as Schedule["cadence"] })
-              }
+              onChange={(e) => edit({ cadence: e.target.value as Schedule["cadence"] })}
               className="mt-1 w-full rounded-[var(--radius-sm)] border px-2.5 py-2 text-[13px]"
               style={{
                 borderColor: "var(--border-strong)",
@@ -276,8 +410,9 @@ export function ReportSchedule({
                 color: "var(--text-primary)",
               }}
             >
-              <option value="monthly">Monthly — the previous calendar month</option>
-              <option value="weekly">Weekly — the previous Monday to Sunday</option>
+              {/* Short enough for a phone-width select: the day it sends, and what it covers. */}
+              <option value="monthly">Monthly — on the 1st, for last month</option>
+              <option value="weekly">Weekly — every Monday, for last week</option>
             </select>
           </label>
 
@@ -286,7 +421,7 @@ export function ReportSchedule({
             <select
               value={draft.sendHour}
               disabled={busy !== null}
-              onChange={(e) => setDraft({ ...draft, sendHour: Number(e.target.value) })}
+              onChange={(e) => edit({ sendHour: Number(e.target.value) })}
               className="mt-1 w-full rounded-[var(--radius-sm)] border px-2.5 py-2 text-[13px]"
               style={{
                 borderColor: "var(--border-strong)",
@@ -301,8 +436,10 @@ export function ReportSchedule({
               ))}
             </select>
             <span className="mt-0.5 block text-[11px]" style={{ color: "var(--text-muted)" }}>
-              {/* The client's own clock, not the server's. */}
-              {timezone}
+              {/* The client's own clock, not the server's. "Usually": the
+                  hourly trigger fires somewhere inside its hour, and in a
+                  half-hour timezone the send can wait for the next one. */}
+              {timezone} time · usually within the hour
             </span>
           </label>
         </div>
@@ -313,7 +450,10 @@ export function ReportSchedule({
             type="text"
             value={recipientText}
             disabled={busy !== null}
-            onChange={(e) => setRecipientText(e.target.value)}
+            onChange={(e) => {
+              setRecipientText(e.target.value);
+              setNote(null);
+            }}
             placeholder="owner@example.com, partner@example.com"
             className="mt-1 w-full rounded-[var(--radius-sm)] border px-2.5 py-2 text-[13px]"
             style={{
@@ -334,7 +474,7 @@ export function ReportSchedule({
           <select
             value={draft.linkTtlDays}
             disabled={busy !== null}
-            onChange={(e) => setDraft({ ...draft, linkTtlDays: Number(e.target.value) })}
+            onChange={(e) => edit({ linkTtlDays: Number(e.target.value) })}
             className="mt-1 w-full rounded-[var(--radius-sm)] border px-2.5 py-2 text-[13px] sm:w-48"
             style={{
               borderColor: "var(--border-strong)",
@@ -361,10 +501,12 @@ export function ReportSchedule({
         </p>
       )}
 
-      {draft.lastSentAt && !draft.lastError && (
+      {loaded.lastSend && !draft.lastError && (
         <p className="mt-3 text-[11.5px]" style={{ color: "var(--text-muted)" }}>
-          Last sent {draft.lastSentPeriod} on{" "}
-          {new Date(draft.lastSentAt).toISOString().slice(0, 10)}.
+          {/* What actually went out, from the send log — on the client's clock,
+              not as raw UTC dates ("Last sent 2026-11-29 on 2026-12-01"). */}
+          Last sent {when(loaded.lastSend.sentAt, timezone, true)} ({timezone}), covering{" "}
+          {periodLabel(loaded.lastSend.periodStart, loaded.lastSend.periodEnd)}.
         </p>
       )}
 
@@ -390,12 +532,22 @@ export function ReportSchedule({
         >
           {busy === "send" ? "Sending…" : "Send now"}
         </button>
+        {dirty && !note && (
+          <span className="text-[12px]" style={{ color: "var(--text-muted)" }}>
+            Not saved yet.
+          </span>
+        )}
         {note && (
           <span
             role="status"
             className="text-[12px]"
             style={{
-              color: note.kind === "ok" ? "var(--status-good)" : "var(--status-critical)",
+              color:
+                note.kind === "ok"
+                  ? "var(--status-good)"
+                  : note.kind === "info"
+                    ? "var(--text-secondary)"
+                    : "var(--status-critical)",
             }}
           >
             {note.text}
@@ -408,8 +560,9 @@ export function ReportSchedule({
           "Send now" is not a separate path — it claims the period the same way
           the schedule does, so pressing it twice sends once.
         */}
-        &ldquo;Send now&rdquo; sends the same period the schedule would, and will
-        not resend one that has already gone out.
+        &ldquo;Send now&rdquo; emails the last complete{" "}
+        {draft.cadence === "weekly" ? "week" : "month"} straight away. A report is
+        never sent twice, so one that has already gone out is not sent again.
       </p>
     </section>
   );

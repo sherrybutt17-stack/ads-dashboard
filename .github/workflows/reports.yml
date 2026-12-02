@@ -2,11 +2,15 @@ name: Scheduled reports
 
 # Emails clients a link to their report, weekly or monthly.
 #
-# Why hourly, and why here rather than in vercel.json: each schedule carries a
-# send hour in the CLIENT's timezone, so a report lands at their breakfast rather
-# than at whatever UTC hour a daily cron happens to fall on. Covering every
-# timezone needs an hourly trigger, and Vercel's Hobby tier permits one cron run
-# per day — both of its slots already spent on the reconciles.
+# Why hourly: each schedule carries a send hour in the CLIENT's timezone, so a
+# report lands at their breakfast rather than at whatever UTC hour a daily cron
+# happens to fall on. Covering every timezone needs an hourly trigger.
+#
+# 🔴 This is now the BACKUP trigger. GitHub's scheduler started only about three
+# of this workflow's twenty-four daily runs (Nov–Dec 2026), eight to ten hours
+# apart, so a 09:00 report went whenever GitHub next got round to it. vercel.json
+# now calls the same endpoint once in every UTC hour (24 daily slots, each fired
+# within its hour on Hobby); this run stays as a second trigger.
 #
 # Safe at any cadence, and that is what makes a best-effort free scheduler
 # acceptable. The endpoint decides per schedule whether the period is complete,

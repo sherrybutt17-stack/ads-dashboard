@@ -65,6 +65,12 @@ export async function sendScheduledReport(
   client: Client,
   schedule: typeof reportSchedules.$inferSelect,
   now: Date = new Date(),
+  /**
+   * `manual` is "Send now": the last complete period straight away, whatever
+   * the hour and wherever the schedule's pointer stands. Still at most once
+   * per period — the claim below decides that for both kinds of send.
+   */
+  opts: { manual?: boolean } = {},
 ): Promise<SendOutcome> {
   if (!emailConfigured()) return { sent: false, reason: "email not configured" };
 
@@ -82,6 +88,7 @@ export async function sendScheduledReport(
       lastSentKey: schedule.lastSentPeriod,
     },
     now,
+    opts.manual ? "manual" : "schedule",
   );
   if (!verdict.due) return { sent: false, reason: verdict.reason };
 
@@ -181,7 +188,13 @@ export async function sendScheduledReport(
     await db
       .update(reportSchedules)
       .set({
-        lastSentPeriod: period.key,
+        /*
+         * 🔴 Forwards only. "Send now" can send a period OLDER than the
+         * pointer — a week, after the schedule was switched to monthly and its
+         * pointer moved to the month's end — and setting the pointer back to
+         * it would hand the schedule periods it has already dealt with.
+         */
+        lastSentPeriod: sql`greatest(coalesce(${reportSchedules.lastSentPeriod}, ''), ${period.key}::text)`,
         lastSentAt: new Date(),
         // Cleared on success, so a stale failure cannot sit on the UI forever.
         lastError: null,
