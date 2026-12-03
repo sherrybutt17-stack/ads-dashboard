@@ -380,7 +380,7 @@ export async function PUT(
     schedule: row,
     sent: outcome.sent,
     ...(outcome.sent
-      ? { period: outcome.period.label, recipients: outcome.recipients }
+      ? { period: outcome.period.label, recipients: outcome.recipients, document: outcome.document }
       : {
           error: await sendNowRefusal(outcome.reason, row, client.timezone, new Date()),
           // Not a fault — the panel shows it as a note, not in red.

@@ -124,7 +124,7 @@ beforeEach(async () => {
   delivered.length = 0;
   await harness.db.execute(
     sql.raw(
-      `TRUNCATE report_sends, report_schedules, share_links, client_branding, clients RESTART IDENTITY CASCADE`,
+      `TRUNCATE report_sends, report_schedules, share_links, client_branding, dashboard_boards, clients RESTART IDENTITY CASCADE`,
     ),
   );
   await harness.db.execute(
@@ -213,7 +213,8 @@ describe("Send now", () => {
   it("🔴 straight after switching on, sends last week once, then says when the next one goes", async () => {
     vi.setSystemTime(TUESDAY);
     const first = await put({ ...WEEKLY_9, sendNow: true });
-    expect(first).toMatchObject({ sent: true, period: "23 Nov – 29 Nov 2026", recipients: 1 });
+    // The client's board, frozen into the link — not the standard report.
+    expect(first).toMatchObject({ sent: true, period: "23 Nov – 29 Nov 2026", recipients: 1, document: "board" });
 
     const again = await put({ sendNow: true });
     expect(again).toMatchObject({ sent: false, alreadySent: true });

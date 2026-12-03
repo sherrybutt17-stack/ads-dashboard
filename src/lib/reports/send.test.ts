@@ -121,7 +121,7 @@ beforeEach(async () => {
   sendError = null;
   sent.length = 0;
   await run(
-    `TRUNCATE report_sends, report_schedules, share_links, client_branding, clients RESTART IDENTITY CASCADE`,
+    `TRUNCATE report_sends, report_schedules, share_links, client_branding, dashboard_boards, clients RESTART IDENTITY CASCADE`,
   );
   await run(
     `INSERT INTO clients (id, name, slug, agency_id, timezone) VALUES ('${CLIENT_ID}', 'Acme', 'acme', '${AGENCY}', '${TZ}')`,
@@ -401,6 +401,95 @@ describe("sendScheduledReport — refusals", () => {
       "email not configured",
     ]);
     for (const r of refused) expect(r).not.toHaveProperty("failed", true);
+  });
+});
+
+describe("🔴 sendScheduledReport — the client's board, not the standard report", () => {
+  /*
+   * Dec 2026: the first scheduled email linked the standard report, whose
+   * "0 new leads" (CRM leads under the paid-lead filter) did not match the
+   * board the agency built and the client opens. The email links the board.
+   */
+  const WIDGETS = [{ id: "w-1", kind: "kpi", platform: "meta", metric: "spend", x: 0, y: 0, w: 3, h: 3 }];
+  const linkView = async () =>
+    (await run(`SELECT view FROM share_links`)).rows[0]?.view as
+      | { kind?: string; widgets?: { id: string }[] }
+      | null;
+
+  it("links the board as stored, frozen into the link, and the email says so", async () => {
+    await run(
+      `INSERT INTO dashboard_boards (client_id, widgets) VALUES ('${CLIENT_ID}', '${JSON.stringify(WIDGETS)}'::jsonb)`,
+    );
+    const res = await mod.sendScheduledReport(client(), schedule(), NOW);
+    expect(res).toMatchObject({ sent: true, document: "board" });
+    const view = await linkView();
+    expect(view?.kind).toBe("board");
+    expect(view?.widgets?.map((w) => w.id)).toEqual(["w-1"]);
+    expect(sent[0].html).toContain("View the board");
+    expect(sent[0].html).not.toContain("View the report");
+  });
+
+  it("a client who never built one gets the starter board their dashboard shows", async () => {
+    const res = await mod.sendScheduledReport(client(), schedule(), NOW);
+    expect(res).toMatchObject({ sent: true, document: "board" });
+    const view = await linkView();
+    expect(view?.kind).toBe("board");
+    expect(view?.widgets?.some((w) => w.id === "s-spend")).toBe(true);
+  });
+
+  /*
+   * 🔴 Never a stand-in. Each of these used to email something the agency
+   * never built — the report, or the starter board — record it as sent, and
+   * never retry. Now: nothing goes, no link is minted, the reason is on the
+   * panel, and the pointer stays so the next run tries again.
+   */
+  async function expectRefused(reason: RegExp) {
+    const res = await mod.sendScheduledReport(client(), schedule(), NOW);
+    expect(res).toMatchObject({ sent: false, failed: true });
+    if (!res.sent) expect(res.reason).toMatch(reason);
+    expect(sent).toHaveLength(0);
+    expect((await run(`SELECT count(*)::int AS n FROM share_links`)).rows[0].n).toBe(0);
+    expect((await sends()).map((r) => r.status)).toEqual(["failed"]);
+    const row = await schedRow();
+    expect(String(row.last_error)).toMatch(reason);
+    expect(row.last_sent_period).toBeNull();
+  }
+
+  it("an empty board sends nothing, says why, and is retried — not the report in its place", async () => {
+    await run(`INSERT INTO dashboard_boards (client_id, widgets) VALUES ('${CLIENT_ID}', '[]'::jsonb)`);
+    await expectRefused(/board is empty/);
+  });
+
+  it("a saved board that cannot be read is not swapped for the starter board", async () => {
+    await run(`INSERT INTO dashboard_boards (client_id, widgets) VALUES ('${CLIENT_ID}', '{"oops": 1}'::jsonb)`);
+    await expectRefused(/saved board could not be read/);
+  });
+
+  it("a board saved by a newer build waits for the next run", async () => {
+    await run(`INSERT INTO dashboard_boards (client_id, widgets, schema_version) VALUES ('${CLIENT_ID}', '[]'::jsonb, 99)`);
+    await expectRefused(/could not be read just now/);
+  });
+
+  it("🔴 a failed lookup fails the send instead of freezing a degraded board", async () => {
+    // The live page would read this as "no custom metrics" and correct itself
+    // on the next load; a frozen link would show every custom widget deleted.
+    await run(`ALTER TABLE custom_metrics RENAME TO custom_metrics_gone`);
+    try {
+      await expectRefused(/could not be read just now/);
+    } finally {
+      await run(`ALTER TABLE custom_metrics_gone RENAME TO custom_metrics`);
+    }
+  });
+
+  it("once the board is back, the retry sends it", async () => {
+    await run(`INSERT INTO dashboard_boards (client_id, widgets) VALUES ('${CLIENT_ID}', '[]'::jsonb)`);
+    await mod.sendScheduledReport(client(), schedule(), NOW);
+    await run(
+      `UPDATE dashboard_boards SET widgets = '${JSON.stringify(WIDGETS)}'::jsonb WHERE client_id = '${CLIENT_ID}'`,
+    );
+    const retry = await mod.sendScheduledReport(client(), schedule(), NOW);
+    expect(retry).toMatchObject({ sent: true, document: "board" });
+    expect((await sends()).map((r) => r.status).sort()).toEqual(["failed", "sent"]);
   });
 });
 

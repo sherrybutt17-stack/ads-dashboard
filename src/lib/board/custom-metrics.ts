@@ -48,16 +48,28 @@ export function toCustomMetric(r: CustomMetricRow): CustomMetric | null {
 /** Every metric the agency has, archived ones included, by name. */
 export async function listCustomMetrics(agencyId: string): Promise<CustomMetric[]> {
   try {
-    const rows = await db
-      .select()
-      .from(customMetrics)
-      .where(eq(customMetrics.agencyId, agencyId))
-      .orderBy(asc(customMetrics.label));
-    return rows.flatMap((r) => toCustomMetric(r) ?? []);
+    return await listCustomMetricsOrThrow(agencyId);
   } catch (err) {
     console.error("[custom-metrics] read failed:", err);
     return [];
   }
+}
+
+/**
+ * As `listCustomMetrics`, but a failed read THROWS.
+ *
+ * For a caller that freezes what it reads: the scheduled email freezes the
+ * agency's metric definitions into a link, where "the read failed" taken as
+ * "no metrics" would show every custom-metric widget as deleted for the life
+ * of the link. A live page can degrade; the next load corrects it.
+ */
+export async function listCustomMetricsOrThrow(agencyId: string): Promise<CustomMetric[]> {
+  const rows = await db
+    .select()
+    .from(customMetrics)
+    .where(eq(customMetrics.agencyId, agencyId))
+    .orderBy(asc(customMetrics.label));
+  return rows.flatMap((r) => toCustomMetric(r) ?? []);
 }
 
 export async function getCustomMetric(agencyId: string, id: string): Promise<CustomMetric | null> {

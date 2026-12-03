@@ -2,7 +2,11 @@ import { and, eq, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { reportSchedules, reportSends, type Client } from "@/db/schema";
 import { mintShareLink } from "@/lib/share";
-import { getClientBranding } from "@/lib/branding-store";
+import { loadBoardContext } from "@/lib/board/context";
+import { needsReach } from "@/lib/board/document";
+import { ensurePeriodReach } from "@/lib/board/reach";
+import { getBoard } from "@/lib/board/store";
+import { windowFromKeys } from "@/lib/dates";
 import { emailConfigured, EmailError } from "./email";
 import { sendForAgency } from "@/lib/email-domains/deliver";
 import { isDue, type Cadence, type Period } from "./schedule";
@@ -11,6 +15,25 @@ import { appBaseUrl } from "@/lib/app-url";
 
 /**
  * Sending one client their report.
+ *
+ * ── 🔴 The client's BOARD, not the standard report ──────────────────
+ *
+ * The schedule predates the board and linked the standard report for every
+ * send. The board is what the agency builds for the client and what the
+ * client opens in the dashboard, and the two need not agree: the report's
+ * lead tiles count only CRM leads under the paid-lead filter, while a board
+ * shows the tiles the agency chose — the ad platform's own results among
+ * them. The first scheduled email (Dec 2026) put the report's "0 new leads"
+ * in front of a client the agency had built a board for. So the email links
+ * the board, frozen as stored at the moment it goes — the same document
+ * "Email this report → board" sends.
+ *
+ * 🔴 Never a stand-in. A board that is empty, or cannot be read cleanly right
+ * now, sends NOTHING: the period is marked failed with the reason on the
+ * schedule's panel and retried on the next run — the way the one-off share
+ * refuses an empty board. Freezing the starter board, or the report, in its
+ * place would email the client something the agency never built, record it as
+ * sent, and never retry: the complaint this exists to fix.
  *
  * ── 🔴 A LINK, never an attachment ────────────────────────────────────
  *
@@ -40,6 +63,10 @@ import { appBaseUrl } from "@/lib/app-url";
  * same report three times is not recoverable at all.
  */
 
+/** A board read that failed for now: the next run tries again. */
+const BOARD_UNREADABLE_NOW =
+  "This client's board could not be read just now, so nothing was sent. It will be tried again on the next run.";
+
 export type SendOutcome =
   /**
    * Not sent, and nothing is wrong: not due yet, already sent, claimed by
@@ -59,7 +86,14 @@ export type SendOutcome =
    * warns at all.
    */
   | { sent: false; failed: true; reason: string }
-  | { sent: true; period: Period; recipients: number; shareLinkId: string };
+  | {
+      sent: true;
+      period: Period;
+      recipients: number;
+      shareLinkId: string;
+      /** What the link opens: always the client's board — there is no stand-in. */
+      document: "board";
+    };
 
 export async function sendScheduledReport(
   client: Client,
@@ -156,25 +190,80 @@ export async function sendScheduledReport(
       );
     }
 
+    /*
+     * The board AS STORED, read here — the share routes' rule: a board link
+     * freezes what the agency built, never anything handed in. A client who
+     * never customised one has the starter board their dashboard shows.
+     *
+     * 🔴 Strictly. The live page degrades quietly when a read fails (the
+     * starter board, "not connected", "no custom metrics") because the next
+     * load corrects it; a frozen link never would. Every failure below throws
+     * an EmailError, which the catch turns into a failed, retried period.
+     */
+    let context: Awaited<ReturnType<typeof loadBoardContext>>;
+    try {
+      context = await loadBoardContext(client, { strict: true });
+    } catch (err) {
+      console.error("[reports] board context unavailable:", err);
+      throw new EmailError(BOARD_UNREADABLE_NOW, 503, false);
+    }
+    const stored = await getBoard(client.id, context.starter);
+    if (stored.problem === "unavailable" || stored.problem === "newer_version") {
+      throw new EmailError(BOARD_UNREADABLE_NOW, 503, false);
+    }
+    if (stored.problem === "unreadable") {
+      throw new EmailError(
+        "This client's saved board could not be read, so nothing was sent. Open the board and save it again, then use Send now.",
+        422,
+        true,
+      );
+    }
+    const board = stored.widgets;
+    if (board.length === 0) {
+      throw new EmailError(
+        "This client's board is empty, so nothing was sent. Add a widget to the board — the next run sends it — or use Send now.",
+        422,
+        true,
+      );
+    }
+
+    /*
+     * A board's reach tile reads the period's reach from the cache only — the
+     * share routes' reason — so ask Meta BEFORE the email goes, as the board
+     * PDF does: a recipient who opens it at once must not find the tile empty,
+     * and a request still running when this function returns may never land.
+     * Bounded; never throws. A timeout still sends — reach is one tile.
+     */
+    if (needsReach(board, context.registry)) {
+      await ensurePeriodReach(
+        client,
+        windowFromKeys(period.startKey, period.endKey, client.timezone),
+        { timeoutMs: 15_000 },
+      ).catch(() => undefined);
+    }
+
     const { token, row: link } = await mintShareLink({
       clientId: client.id,
       rangeStart: period.startKey,
       rangeEnd: period.endKey,
-      platform,
+      // A board covers every platform at once; the column is unused for it.
+      platform: "meta",
       label: `${period.label} — emailed`,
       ttlDays: schedule.linkTtlDays,
       createdBy: "schedule",
+      board,
+      boardMetrics: context.metrics,
     });
 
-    const branding = await getClientBranding(client.id);
     const url = `${base}/r/${token}`;
 
     const mail = renderReportEmail({
-      clientName: branding.displayName || client.name,
+      clientName: context.branding.displayName || client.name,
       period,
       url,
       expiresAt: link.expiresAt,
       skipped,
+      document: "board",
     });
 
     // From the agency's own domain when it has a verified one, ours otherwise.
@@ -207,6 +296,7 @@ export async function sendScheduledReport(
       period,
       recipients: recipients.length,
       shareLinkId: link.id,
+      document: "board",
     };
   } catch (err) {
     const message =

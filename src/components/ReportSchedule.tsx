@@ -208,7 +208,7 @@ export function ReportSchedule({
           json.sent
             ? {
                 kind: "ok",
-                text: `Sent ${json.period} to ${json.recipients} recipient${json.recipients === 1 ? "" : "s"}.`,
+                text: `Sent the ${json.document === "report" ? "report" : "board"} for ${json.period} to ${json.recipients} recipient${json.recipients === 1 ? "" : "s"}.`,
               }
             : { kind: json.alreadySent ? "info" : "bad", text: json.error ?? "Nothing to send." },
         );
@@ -226,7 +226,7 @@ export function ReportSchedule({
     return (
       <section className="card p-5" aria-label="Scheduled report">
         <h2 className="text-sm font-semibold" style={{ color: "var(--section-ink, var(--text-primary))" }}>
-          Email this report on a schedule
+          Email the board on a schedule
         </h2>
         <p className="mt-2 text-[13px]" style={{ color: "var(--status-critical)" }}>
           Could not load the schedule for this client. Any existing schedule is
@@ -313,10 +313,13 @@ export function ReportSchedule({
   return (
     <section className="card p-5" aria-label="Scheduled report">
       <h2 className="text-sm font-semibold" style={{ color: "var(--section-ink, var(--text-primary))" }}>
-        Email this report on a schedule
+        Email the board on a schedule
       </h2>
       <p className="mt-0.5 text-xs" style={{ color: "var(--text-muted)" }}>
-        Sends a link to the report, not an attachment — so it expires, can be
+        {/* The board, since Dec 2026: the schedule used to link the standard
+            report, whose figures need not match the board the client sees. */}
+        Sends a link to this client&rsquo;s board for the week or month, as the
+        board stands when the email goes — not an attachment, so it expires, can be
         revoked, and shows corrected figures if Meta restates them.
       </p>
 
@@ -560,7 +563,7 @@ export function ReportSchedule({
           "Send now" is not a separate path — it claims the period the same way
           the schedule does, so pressing it twice sends once.
         */}
-        &ldquo;Send now&rdquo; emails the last complete{" "}
+        &ldquo;Send now&rdquo; emails the board for the last complete{" "}
         {draft.cadence === "weekly" ? "week" : "month"} straight away. A report is
         never sent twice, so one that has already gone out is not sent again.
       </p>

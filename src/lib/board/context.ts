@@ -8,7 +8,7 @@ import { activeTiktokAccountsForDisplay } from "@/lib/tiktok/accounts";
 import { newestAdSync } from "@/lib/platforms";
 import type { BoardConnections } from "./aggregate";
 import type { StarterContext } from "./catalog";
-import { listCustomMetrics } from "./custom-metrics";
+import { listCustomMetrics, listCustomMetricsOrThrow } from "./custom-metrics";
 import { buildRegistry, type CustomMetric, type Registry } from "./registry";
 
 export interface BoardContext {
@@ -51,15 +51,29 @@ export interface BoardContext {
  * explain themselves, which is better than the whole board failing over one
  * account list.
  */
-export async function loadBoardContext(client: Client): Promise<BoardContext> {
+export async function loadBoardContext(
+  client: Client,
+  /**
+   * `strict`: a failed lookup THROWS instead of counting as "not connected" or
+   * "no custom metrics". For the scheduled email, which freezes the board into
+   * a link and has no next page load to correct a degraded read: a failed Meta
+   * lookup would freeze a Google-led starter, a failed metrics read every
+   * custom widget as deleted. Thrown, the send fails visibly and is retried.
+   */
+  opts: { strict?: boolean } = {},
+): Promise<BoardContext> {
+  const strict = opts.strict === true;
   const [meta, google, tiktok, branding, metrics] = await Promise.all([
-    activeAdAccounts(client.id).catch(() => []),
+    strict ? activeAdAccounts(client.id) : activeAdAccounts(client.id).catch(() => []),
     activeGoogleAccountsForDisplay(client.id),
     activeTiktokAccountsForDisplay(client.id),
     getClientBranding(client.id),
-    // Never throws: a missing table or a failed read means "no custom metrics".
-    listCustomMetrics(client.agencyId),
+    // Never throws (unless strict): a failed read means "no custom metrics".
+    strict ? listCustomMetricsOrThrow(client.agencyId) : listCustomMetrics(client.agencyId),
   ]);
+  if (strict && (google.error || tiktok.error)) {
+    throw new Error(`board context unavailable: ${google.error ?? tiktok.error}`);
+  }
   const connections: BoardConnections = {
     meta: meta.length > 0,
     google: google.accounts.length > 0,

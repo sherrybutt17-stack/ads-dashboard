@@ -106,7 +106,7 @@ export function renderReportEmail(input: ReportEmailInput): {
 
   const gap =
     skipped.length > 0
-      ? `This report covers ${period.label}. No report went out for ${
+      ? `This ${board ? "board" : "report"} covers ${period.label}. No ${board ? "email" : "report"} went out for ${
           skipped.length === 1
             ? skipped[0].label
             : `${skipped.length} earlier periods (${skipped.map((p) => p.label).join(", ")})`

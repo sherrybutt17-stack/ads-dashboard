@@ -112,7 +112,7 @@ describe("GET /api/cron/reports — the failed count", () => {
   it("🔴 counts every send that went wrong, and no refusal", async () => {
     const logged = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
-      await given("sent-co", { sent: true, period: PERIOD, recipients: 2, shareLinkId: "link-1" });
+      await given("sent-co", { sent: true, period: PERIOD, recipients: 2, shareLinkId: "link-1", document: "board" });
       // Due, claimed, and not sent: recorded on the schedule's panel.
       await given("bounced-co", { sent: false, failed: true, reason: "mailbox unavailable" });
       // Threw before anything was recorded.
@@ -163,7 +163,7 @@ describe("GET /api/cron/reports — the failed count", () => {
     // A budget cut is "next hour", not "went wrong": counted as failed, it
     // would raise the failed-sends warning over reports that will still go out.
     await given("late-co", { sent: false, failed: true, reason: "would have bounced" });
-    await given("later-co", { sent: true, period: PERIOD, recipients: 1, shareLinkId: "link-2" });
+    await given("later-co", { sent: true, period: PERIOD, recipients: 1, shareLinkId: "link-2", document: "board" });
     const real = Date.now.bind(Date);
     let skew = 0;
     const clock = vi.spyOn(Date, "now").mockImplementation(() => real() + skew);
