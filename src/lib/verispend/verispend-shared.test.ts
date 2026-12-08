@@ -3,7 +3,8 @@ import {
   BILLING_STATUSES,
   DEFAULT_PLAN,
   MIN_BILLED_ACCOUNTS,
-  AI_RUNS_LIVE,
+  PLAN_AI_LIVE,
+  aiBullet,
   PLAN_COPY,
   TRIAL,
   VERISPEND_PLAN_IDS,
@@ -27,8 +28,8 @@ const iso = (d: Date) => d.toISOString();
 const DAY_MS = 86_400_000;
 
 describe("the shared constants", () => {
-  it("matches the spec: 14-day trial, 10 accounts, 10 AI runs each; Growth preselected; quantity floor 0", () => {
-    expect(TRIAL).toEqual({ days: 14, maxClientAccounts: 10, aiRunsPerAccount: 10 });
+  it("matches the spec: 14-day trial, 10 accounts, 10 Ask answers each; Growth preselected; quantity floor 0", () => {
+    expect(TRIAL).toEqual({ days: 14, maxClientAccounts: 10, askAnswersPerAccount: 10 });
     expect(DEFAULT_PLAN).toBe("growth");
     expect(MIN_BILLED_ACCOUNTS).toBe(0);
     expect(VERISPEND_PLAN_IDS).toEqual(["starter", "growth", "scale"]);
@@ -48,11 +49,32 @@ describe("the shared constants", () => {
     const soon = VERISPEND_PLAN_IDS.flatMap((id) =>
       PLAN_COPY[id].bullets.filter((b) => b.soon).map((b) => `${id}: ${b.text}`),
     );
-    expect(soon).toEqual([
-      "growth: Analytics, search and social connections",
-      "scale: AI assistant for each client, across all their connected accounts",
-    ]);
-    expect(AI_RUNS_LIVE).toBe(false);
+    expect(soon).toEqual(["growth: Analytics, search and social connections"]);
+    expect(PLAN_AI_LIVE).toBe(false);
+  });
+
+  it("🔴 sells AI with no unit on Starter and Growth, and in answers on Scale — never 'AI runs'", () => {
+    const line = (id: "starter" | "growth" | "scale", n: number) => aiBullet({ id, aiRunsIncluded: n });
+    expect(line("starter", 10)).toEqual({
+      text: "AI-written weekly and monthly notes for each client",
+      soon: true,
+    });
+    expect(line("growth", 40)).toEqual({
+      text: "AI-written notes, plus a monthly report and a Monday brief",
+      soon: true,
+    });
+    expect(line("scale", 100)).toEqual({
+      text: "Ask about any client: 100 answers per client account a month",
+      soon: true,
+    });
+    // Nothing counted is shown on the two cheaper plans, whatever Stripe holds.
+    for (const id of ["starter", "growth"] as const) {
+      expect(line(id, 999).text).not.toMatch(/\d/);
+    }
+    for (const id of VERISPEND_PLAN_IDS) {
+      expect(line(id, 100).text.toLowerCase()).not.toContain("run");
+      for (const b of PLAN_COPY[id].bullets) expect(b.text.toLowerCase()).not.toContain("ai run");
+    }
   });
 
   it("recognises plan ids and statuses, and nothing else", () => {
@@ -197,15 +219,19 @@ describe("estimate", () => {
     maxRunsPerAccount: 120,
   };
 
-  it("is accounts × price and accounts × AI runs", () => {
-    expect(estimate(growth, 5)).toEqual({ monthly: 6000, runs: 200 });
-    expect(estimate(growth, 1)).toEqual({ monthly: 1200, runs: 40 });
+  const scale: PlanOffer = { ...growth, id: "scale", name: "Scale", unitAmount: 1800, aiRunsIncluded: 100 };
+
+  it("is accounts × price, with answers on Scale only", () => {
+    expect(estimate(growth, 5)).toEqual({ monthly: 6000, answers: null });
+    expect(estimate(growth, 1)).toEqual({ monthly: 1200, answers: null });
+    expect(estimate(scale, 5)).toEqual({ monthly: 9000, answers: 500 });
   });
 
   it("never goes below zero and counts whole accounts only", () => {
-    expect(estimate(growth, 0)).toEqual({ monthly: 0, runs: 0 });
-    expect(estimate(growth, -3)).toEqual({ monthly: 0, runs: 0 });
-    expect(estimate(growth, 2.7)).toEqual({ monthly: 2400, runs: 80 });
+    expect(estimate(growth, 0)).toEqual({ monthly: 0, answers: null });
+    expect(estimate(growth, -3)).toEqual({ monthly: 0, answers: null });
+    expect(estimate(growth, 2.7)).toEqual({ monthly: 2400, answers: null });
+    expect(estimate(scale, 2.7)).toEqual({ monthly: 3600, answers: 200 });
   });
 });
 

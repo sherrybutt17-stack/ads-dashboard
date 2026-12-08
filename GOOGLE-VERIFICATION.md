@@ -96,8 +96,9 @@ bouncing back for "domain ownership could not be confirmed".
 > used for advertising, and is shared only with the service providers that run
 > the features using it: Vercel (hosting) and Neon (database), and — where the
 > features are switched on — Anthropic, which writes a plain-English summary of
-> a report from its aggregated figures, and a PDF rendering service that turns
-> a report page into a PDF on request. Credentials are encrypted at rest. A
+> a report from its aggregated figures; OpenAI, which answers the agency team's
+> questions about a client from the same aggregated figures; and a PDF
+> rendering service that turns a report page into a PDF on request. Credentials are encrypted at rest. A
 > client can revoke access from their Google account at any time, or disconnect
 > it from within the dashboard, which deletes the stored token immediately.
 

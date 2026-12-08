@@ -13,9 +13,12 @@ import {
   generateSummary,
   summariesConfigured,
   SummaryUnavailable,
+  SUMMARY_MODEL,
   FRAMINGS,
 } from "@/lib/ai/summary";
 import { saveDraft, saveEdits, listSummaries } from "@/lib/ai/store";
+import { recordUsage } from "@/lib/ai/ledger";
+import { NO_USAGE } from "@/lib/ai/claude";
 import { AD_PLATFORMS } from "@/lib/platforms";
 
 /**
@@ -133,6 +136,8 @@ export async function POST(
 
   const session = await getSessionUser();
   const actor = session?.userId ?? "unknown";
+  // Before the try, so a failed draft's ledger row carries how long it took too.
+  const started = Date.now();
 
   /*
    * `.ok` — `rateLimit` returns a result object, which is always truthy.
@@ -161,6 +166,24 @@ export async function POST(
     const brief = buildBrief(data, buildInsights(data));
     const draft = await generateSummary(brief, framing);
 
+    /*
+     * What the draft cost, in the AI ledger. Measurement only: it changes
+     * nothing about who may draft, and `recordUsage` never throws, so a ledger
+     * that cannot be written never costs the draft.
+     */
+    await recordUsage({
+      agencyId: client.agencyId,
+      clientId: client.id,
+      actor,
+      feature: "summary",
+      model: draft.model,
+      servedModel: draft.servedModel ?? null,
+      status: "answered",
+      calls: draft.calls ?? 1,
+      usage: draft.usage ?? NO_USAGE,
+      durationMs: Date.now() - started,
+    });
+
     const stored = await saveDraft(
       { clientId: client.id, platform, rangeStart: start, rangeEnd: end },
       draft,
@@ -188,6 +211,22 @@ export async function POST(
     return NextResponse.json({ summary: stored, warning: draft.warning });
   } catch (err) {
     if (err instanceof SummaryUnavailable) {
+      // A draft that failed after a paid call still cost something.
+      if (err.spent && err.spent.calls > 0) {
+        await recordUsage({
+          agencyId: client.agencyId,
+          clientId: client.id,
+          actor,
+          feature: "summary",
+          model: SUMMARY_MODEL,
+          servedModel: err.spent.servedModel,
+          status: "failed",
+          calls: err.spent.calls,
+          usage: err.spent.usage,
+          durationMs: Date.now() - started,
+          error: err.message,
+        });
+      }
       // 503, not 500: the dashboard is fine, the writing is not available.
       return NextResponse.json({ error: err.message }, { status: 503 });
     }

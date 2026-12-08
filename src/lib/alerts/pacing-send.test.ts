@@ -26,8 +26,12 @@ import type { MonthPacing } from "@/lib/budgets";
  * change is that `ok: false` leaves the claim recorded; a mutation making the
  * write conditional on success fails the case below.
  *
- * The decision, the pacing figures and the outbound POST are all mocked: what
- * is under test is the sequence, not their contents.
+ * 🔴 **each platform keeps its own cooldown, and the client gets one message.**
+ * One shared verdict for the whole client made two platforms drifting in
+ * opposite directions take turns on every run; the replay below fails on that.
+ *
+ * The pacing figures and the outbound POST are mocked: what is under test is
+ * the sequence, not their contents.
  */
 
 const CLIENT_ID = "11111111-1111-1111-1111-111111111111";
@@ -77,6 +81,22 @@ const { alertPacing } = await import("./pacing-send");
 
 const NOW = new Date("2026-08-10T16:00:00Z");
 
+/** Materially overspending — Google's figures in the two-platform cases. */
+function overspending(): MonthPacing {
+  return {
+    ...underspending(),
+    status: "over",
+    spendToDate: 1600,
+    spendThroughYesterday: 1590,
+    paceRatio: 1.78,
+    projectedSpend: 5300,
+    projectedVariance: 2200,
+    remainingBudget: 1500,
+    dailyTargetRemaining: 68,
+    currency: "USD",
+  };
+}
+
 /** Materially underspending, so the pure decision says send. */
 function underspending(): MonthPacing {
   return {
@@ -125,6 +145,22 @@ async function claimRow() {
   return rows[0];
 }
 
+/** The client as the cron would read it now — what the next run starts from. */
+async function reread(): Promise<Client> {
+  const row = await claimRow();
+  return client({
+    lastPacingAlertAt: row.last_pacing_alert_at ? new Date(row.last_pacing_alert_at) : null,
+    lastPacingAlertStatus: row.last_pacing_alert_status,
+  });
+}
+
+/** What was recorded for each platform. */
+async function recorded(): Promise<Record<string, string>> {
+  const raw = (await claimRow()).last_pacing_alert_status;
+  const parsed = raw ? (JSON.parse(raw) as Record<string, { kind: string }>) : {};
+  return Object.fromEntries(Object.entries(parsed).map(([k, v]) => [k, v.kind]));
+}
+
 beforeAll(async () => {
   pg = await PGlite.create();
   await pg.exec("SET timezone = 'UTC';");
@@ -150,44 +186,47 @@ beforeEach(async () => {
 
 describe("the cheap gates come first", () => {
   it("costs no queries when alerts are switched off", async () => {
-    const out = await alertPacing(client({ alertsEnabled: false }), "meta", NOW);
-    expect(out).toEqual({ sent: false, reason: "disabled" });
+    const out = await alertPacing(client({ alertsEnabled: false }), ["meta"], NOW);
+    expect(out).toMatchObject({ sent: false, reason: "disabled" });
     expect(loadPacing).not.toHaveBeenCalled();
     expect(post).not.toHaveBeenCalled();
   });
 
   it("costs no queries when there is no destination", async () => {
-    const out = await alertPacing(client({ alertWebhookEncrypted: null }), "meta", NOW);
-    expect(out).toEqual({ sent: false, reason: "no_destination" });
+    const out = await alertPacing(client({ alertWebhookEncrypted: null }), ["meta"], NOW);
+    expect(out).toMatchObject({ sent: false, reason: "no_destination" });
     expect(loadPacing).not.toHaveBeenCalled();
   });
 
   it("does not post when the pure decision declines", async () => {
     loadPacing.mockResolvedValue({ ...underspending(), status: "on_pace" });
-    const out = await alertPacing(client(), "meta", NOW);
-    expect(out).toEqual({ sent: false, reason: "on_pace" });
+    const out = await alertPacing(client(), ["meta"], NOW);
+    expect(out).toMatchObject({
+      sent: false,
+      reason: "nothing_to_say",
+      notes: [{ platform: "meta", reason: "on_pace" }],
+    });
     expect(post).not.toHaveBeenCalled();
     expect((await claimRow()).last_pacing_alert_at).toBeNull();
   });
 });
 
 describe("sending", () => {
-  it("posts to the destination and records what it said", async () => {
-    const out = await alertPacing(client(), "meta", NOW);
-    expect(out).toEqual({ sent: true, kind: "under" });
+  it("posts to the destination and records what it said, per platform", async () => {
+    const out = await alertPacing(client(), ["meta"], NOW);
+    expect(out).toMatchObject({ sent: true, items: [{ platform: "meta", kind: "under" }] });
 
     expect(post).toHaveBeenCalledTimes(1);
     const [url, body] = post.mock.calls[0];
     // The decrypted URL, not the stored ciphertext.
     expect(url).toBe("https://hooks.slack.com/services/T/B/X");
-    // Slack shape, and the figures are in it.
+    // Slack shape, and the figures are in it, naming the platform.
     const text = JSON.stringify(body);
-    expect(text).toContain("Underspending");
+    expect(text).toContain("Underspending on Meta");
     expect(text).toContain("Growth Guild");
 
-    const row = await claimRow();
-    expect(row.last_pacing_alert_status).toBe("under");
-    expect(row.last_pacing_alert_at).not.toBeNull();
+    expect(await recorded()).toEqual({ meta: "under" });
+    expect((await claimRow()).last_pacing_alert_at).not.toBeNull();
   });
 
   it("🔴 records the claim even when the request fails", async () => {
@@ -198,12 +237,11 @@ describe("sending", () => {
      * `result.ok` fails here.
      */
     post.mockResolvedValue({ ok: false, detail: "502" });
-    const out = await alertPacing(client(), "meta", NOW);
+    const out = await alertPacing(client(), ["meta"], NOW);
     expect(out).toMatchObject({ sent: false, reason: "failed" });
 
-    const row = await claimRow();
-    expect(row.last_pacing_alert_status).toBe("under");
-    expect(row.last_pacing_alert_at).not.toBeNull();
+    expect(await recorded()).toEqual({ meta: "under" });
+    expect((await claimRow()).last_pacing_alert_at).not.toBeNull();
   });
 
   it("🔴 does NOT burn the claim on a rejected destination", async () => {
@@ -215,7 +253,7 @@ describe("sending", () => {
      */
     const out = await alertPacing(
       client({ alertWebhookEncrypted: "enc:https://evil.example.com/hook" }),
-      "meta",
+      ["meta"],
       NOW,
     );
     expect(out).toMatchObject({ sent: false, reason: "bad_destination" });
@@ -223,15 +261,97 @@ describe("sending", () => {
     expect((await claimRow()).last_pacing_alert_at).toBeNull();
   });
 
-  it("respects a cooldown recorded on the client", async () => {
+  it("respects a cooldown recorded before platforms were stored", async () => {
     const yesterday = new Date(NOW.getTime() - 86_400_000);
     const out = await alertPacing(
       client({ lastPacingAlertAt: yesterday, lastPacingAlertStatus: "under" }),
-      "meta",
+      ["meta"],
       NOW,
     );
-    expect(out).toEqual({ sent: false, reason: "cooldown" });
+    expect(out).toMatchObject({
+      sent: false,
+      reason: "nothing_to_say",
+      notes: [{ platform: "meta", reason: "cooldown" }],
+    });
     expect(post).not.toHaveBeenCalled();
+  });
+});
+
+describe("🔴 two platforms, one client", () => {
+  beforeEach(() => {
+    loadPacing.mockImplementation(async (_client: Client, platform: string) =>
+      platform === "google" ? overspending() : underspending(),
+    );
+  });
+
+  it("sends both in ONE message, then stays quiet on the runs after", async () => {
+    /*
+     * The bug. Meta underspending and Google overspending used to take turns —
+     * each read as a reversal of the other — on every 3-hourly run. Replayed
+     * against the stored row, run after run.
+     */
+    const first = await alertPacing(client(), ["meta", "google"], NOW);
+    expect(first).toMatchObject({
+      sent: true,
+      items: [
+        { platform: "meta", kind: "under" },
+        { platform: "google", kind: "over" },
+      ],
+    });
+    expect(post).toHaveBeenCalledTimes(1);
+    const text = JSON.stringify(post.mock.calls[0][1]);
+    expect(text).toContain("Budgets off pace on Meta and Google");
+    expect(await recorded()).toEqual({ meta: "under", google: "over" });
+
+    for (let run = 1; run <= 7; run++) {
+      const later = new Date(NOW.getTime() + run * 3 * 3_600_000);
+      const out = await alertPacing(await reread(), ["meta", "google"], later);
+      expect(out).toMatchObject({ sent: false, reason: "nothing_to_say" });
+    }
+    expect(post).toHaveBeenCalledTimes(1);
+  });
+
+  it("reports only the platform that reversed, and keeps the other's cooldown", async () => {
+    await alertPacing(client(), ["meta", "google"], NOW);
+    post.mockClear();
+
+    // Next day Meta has swung to overspending; Google is still over.
+    loadPacing.mockImplementation(async () => overspending());
+    const nextDay = new Date(NOW.getTime() + 86_400_000);
+    const out = await alertPacing(await reread(), ["meta", "google"], nextDay);
+
+    expect(out).toMatchObject({ sent: true, items: [{ platform: "meta", kind: "over" }] });
+    expect(JSON.stringify(post.mock.calls[0][1])).toContain("Overspending on Meta");
+    expect(await recorded()).toEqual({ meta: "over", google: "over" });
+  });
+
+  it("does not let one platform's failed query silence the other", async () => {
+    loadPacing.mockImplementation(async (_client: Client, platform: string) => {
+      if (platform === "meta") throw new Error("relation ad_budgets does not exist");
+      return overspending();
+    });
+    const out = await alertPacing(client(), ["meta", "google"], NOW);
+    expect(out).toMatchObject({
+      sent: true,
+      items: [{ platform: "google", kind: "over" }],
+      notes: [{ platform: "meta", reason: "failed" }],
+    });
+    // Meta has nothing recorded, so it is not held back once it can be read.
+    expect(await recorded()).toEqual({ google: "over" });
+  });
+
+  it("sends nothing when another run claimed the client after this one read it", async () => {
+    /*
+     * A manual run overlapping the schedule: both read the row before either
+     * wrote. The second finds the row changed, claims nothing, sends nothing.
+     */
+    const stale = client();
+    const first = await alertPacing(stale, ["meta", "google"], NOW);
+    expect(first.sent).toBe(true);
+
+    const second = await alertPacing(stale, ["meta", "google"], NOW);
+    expect(second).toMatchObject({ sent: false, reason: "claimed_elsewhere" });
+    expect(post).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -242,7 +362,7 @@ describe("nothing here may throw", () => {
      * pacing query must not abort the run for everyone after them.
      */
     loadPacing.mockRejectedValue(new Error("relation ad_budgets does not exist"));
-    const out = await alertPacing(client(), "meta", NOW);
+    const out = await alertPacing(client(), ["meta"], NOW);
     expect(out).toMatchObject({ sent: false, reason: "failed" });
     expect(String((out as { detail?: string }).detail)).toContain("ad_budgets");
   });

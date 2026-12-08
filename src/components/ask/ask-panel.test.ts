@@ -1,0 +1,110 @@
+import { describe, it, expect } from "vitest";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { AskPanel } from "./AskPanel";
+import type { AskAllowanceView, AskAnswerView } from "@/lib/ai/ask/shared";
+
+/**
+ * The Ask panel as the server renders it — the HTML the browser must then
+ * hydrate to the same text.
+ */
+
+const RENDERED_AT = "2026-12-04T16:00:00.000Z";
+
+const answer = (over: Partial<AskAnswerView> = {}): AskAnswerView => ({
+  id: "a1",
+  threadId: "t1",
+  createdAt: "2026-12-04T15:55:00.000Z",
+  question: "How did Meta do?",
+  answer: "Meta spent $2,847.32 in the last 30 days.",
+  status: "answered",
+  tier: "full",
+  counted: true,
+  flagged: [],
+  sources: [{ platform: "meta", platformLabel: "Meta", period: "last_30_days", label: "4 Nov – 3 Dec 2026" }],
+  askedBy: "You",
+  ...over,
+});
+
+const allowance = (over: Partial<AskAllowanceView> = {}): AskAllowanceView => ({
+  pool: 500,
+  agencyUsed: 3,
+  clientUsed: 1,
+  clientCap: 300,
+  todayUsed: 1,
+  dailyCap: 40,
+  nextTier: "full",
+  resetsAt: "2027-01-01T00:00:00.000Z",
+  dayResetsAt: "2026-12-05T00:00:00.000Z",
+  ...over,
+});
+
+const render = (over: Partial<Parameters<typeof AskPanel>[0]> = {}) =>
+  renderToStaticMarkup(
+    createElement(AskPanel, {
+      slug: "acme",
+      clientName: "Acme",
+      initialAnswers: [answer()],
+      initialAllowance: allowance(),
+      configured: true,
+      canAsk: true,
+      unavailable: null,
+      renderedAt: RENDERED_AT,
+      ...over,
+    }),
+  );
+
+const text = (html: string) => html.replace(/<[^>]+>/g, "").replace(/&#x27;|&apos;/g, "'");
+
+describe("the Ask panel", () => {
+  it("🔴 times answers from the page's render, in UTC, so hydration matches", () => {
+    const t = text(
+      render({
+        initialAnswers: [
+          answer({ id: "new" }),
+          answer({ id: "old", createdAt: "2026-11-30T23:30:00.000Z" }),
+        ],
+      }),
+    );
+    expect(t).toContain("You · 5 min ago");
+    // Older than a day: a date, and the same date wherever the server or browser is.
+    expect(t).toContain("You · 30 Nov");
+  });
+
+  it("names a flagged figure's nearest match the way it was written", () => {
+    const t = text(
+      render({
+        initialAnswers: [
+          answer({
+            flagged: [{ token: "$3,120", nearest: { value: 2847.32, label: "Meta: Ad spend" } }],
+          }),
+        ],
+      }),
+    );
+    expect(t).toContain("1 figure in this answer doesn't match the dashboard: $3,120 (closest we hold: $2,847.32 — Meta: Ad spend)");
+  });
+
+  it("shows read-only roles the answers, with no buttons that do nothing", () => {
+    const html = render({ canAsk: false });
+    expect(text(html)).toContain("Your role can read these answers but not ask new questions.");
+    expect(html).not.toContain("<textarea");
+    expect(text(html)).not.toContain("Follow up");
+  });
+
+  it("says why it stops at the day's limit, beside the box", () => {
+    const t = text(render({ initialAllowance: allowance({ nextTier: null, todayUsed: 40 }) }));
+    expect(t).toContain("That's today's 40 questions about Acme. Ask again after midnight UTC.");
+  });
+
+  it("asks people not to type a lead's name, and says honestly what is removed", () => {
+    const t = text(render());
+    expect(t).toContain("don't type a lead's name");
+    expect(t).toContain("Emails and phone numbers typed into a question are removed; names aren't");
+  });
+
+  it("doesn't claim there are no questions when the history couldn't be read", () => {
+    const t = text(render({ initialAnswers: [], unavailable: "Ask isn't available right now." }));
+    expect(t).toContain("Earlier questions couldn't be loaded just now.");
+    expect(t).not.toContain("No questions about Acme yet");
+  });
+});

@@ -11,8 +11,11 @@ export const DEFAULT_PLAN: VerispendPlanId = "growth";
 
 export type StartMode = "trial" | "buy";
 
-/** Spec: 14 days, up to 10 client accounts, 10 AI runs each. Admin-editable later. */
-export const TRIAL = { days: 14, maxClientAccounts: 10, aiRunsPerAccount: 10 } as const;
+/**
+ * Spec: 14 days, up to 10 client accounts. A trial on Scale would get 10
+ * "Ask" answers per client account. Admin-editable later.
+ */
+export const TRIAL = { days: 14, maxClientAccounts: 10, askAnswersPerAccount: 10 } as const;
 
 /**
  * Lowest quantity sent to Stripe. 0 per the spec ("quantity = non-archived
@@ -44,12 +47,21 @@ export interface PlanBullet {
 }
 
 /**
- * AI runs are counted per plan (Stripe holds the numbers), but nothing uses
- * them yet: the AI features they pay for are still to be built.
+ * The plans' AI is sold but not switched on for Verispend agencies yet, so
+ * every AI line on the plan pages says "Coming soon".
+ *
+ * ── How AI is sold (agreed 4 Dec 2026) ─────────────────────────────────
+ *
+ * There is no "AI run" any more, and no counter on the two cheaper plans:
+ *   · Starter — the AI DESCRIBES: weekly and monthly notes for each client.
+ *   · Growth  — the AI EXPLAINS: a monthly report and a Monday brief as well.
+ *   · Scale   — the AI ANSWERS: "Ask about [client]", the only thing counted,
+ *               in answers (Stripe's `ai_runs_included` metadata holds the
+ *               number per client account; the key keeps its old name).
  */
-export const AI_RUNS_LIVE = false;
+export const PLAN_AI_LIVE = false;
 
-/** Product copy that is not a price. Numbers (price, AI runs) come from Stripe. */
+/** Product copy that is not a price. Numbers (price, Scale's answers) come from Stripe. */
 export const PLAN_COPY: Record<
   VerispendPlanId,
   { name: string; bullets: readonly PlanBullet[]; badge: string | null }
@@ -70,7 +82,7 @@ export const PLAN_COPY: Record<
   scale: {
     name: "Scale",
     bullets: [
-      { text: "AI assistant for each client, across all their connected accounts", soon: true },
+      // The assistant itself is `aiBullet`'s line: "Ask about any client".
       { text: "Everything in Growth" },
       { text: "Named account manager and onboarding calls" },
     ],
@@ -216,10 +228,38 @@ export function statusPill(
   }
 }
 
-/** Plan-page estimate: monthly cents and AI runs for n accounts. */
-export function estimate(plan: PlanOffer, accounts: number): { monthly: number; runs: number } {
+/**
+ * Plan-page estimate: monthly cents for n accounts, and — on Scale only, the
+ * one plan that counts anything — the month's "Ask" answers.
+ */
+export function estimate(
+  plan: PlanOffer,
+  accounts: number,
+): { monthly: number; answers: number | null } {
   const n = Math.max(0, Math.floor(accounts));
-  return { monthly: plan.unitAmount * n, runs: plan.aiRunsIncluded * n };
+  return {
+    monthly: plan.unitAmount * n,
+    answers: plan.id === "scale" ? plan.aiRunsIncluded * n : null,
+  };
+}
+
+/**
+ * The plan's AI, as one line of its feature list. No number on Starter or
+ * Growth — nothing there is counted — and Scale's in answers.
+ */
+export function aiBullet(plan: { id: VerispendPlanId; aiRunsIncluded: number }): PlanBullet {
+  const soon = PLAN_AI_LIVE ? {} : { soon: true as const };
+  switch (plan.id) {
+    case "starter":
+      return { text: "AI-written weekly and monthly notes for each client", ...soon };
+    case "growth":
+      return { text: "AI-written notes, plus a monthly report and a Monday brief", ...soon };
+    case "scale":
+      return {
+        text: `Ask about any client: ${plan.aiRunsIncluded.toLocaleString("en-US")} answers per client account a month`,
+        ...soon,
+      };
+  }
 }
 
 /** "1 client account" / "5 client accounts". */

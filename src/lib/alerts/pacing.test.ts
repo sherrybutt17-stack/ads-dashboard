@@ -1,12 +1,20 @@
 import { describe, it, expect } from "vitest";
 import {
   decidePacingAlert,
+  composePacingBody,
   composePacingLines,
+  lastAlertFor,
+  readPacingAlertLog,
+  recordPacingAlerts,
+  writePacingAlertLog,
   ALERT_THRESHOLD,
   COOLDOWN_DAYS,
   MIN_DAYS_TO_ACT,
+  type PacingAlertItem,
+  type PacingAlertLog,
   type PacingAlertState,
 } from "./pacing";
+import type { AdPlatform } from "@/lib/platforms";
 import { PACE_TOLERANCE } from "@/lib/metrics/pacing";
 import type { MonthPacing } from "@/lib/budgets";
 
@@ -212,22 +220,25 @@ describe("when it speaks", () => {
 describe("what the message says", () => {
   const ctx = {
     clientName: "Growth Guild",
-    monthLabel: "August 2026",
-    currency: "USD",
     dashboardUrl: "https://example.com/c/gg",
   };
+  const item = (
+    kind: PacingAlertItem["kind"],
+    p: MonthPacing,
+    platform: AdPlatform = "meta",
+  ): PacingAlertItem => ({ platform, kind, pacing: p });
 
-  it("leads with the client and carries the numbers to act on", () => {
+  it("leads with the platform and the client, and carries the numbers to act on", () => {
     const p = pacing({
       status: "under",
       projectedSpend: 2000,
       projectedVariance: -1100,
       dailyTargetRemaining: 100,
     });
-    const lines = composePacingLines("under", p, ctx);
-    expect(lines[0]).toContain("Growth Guild");
-    expect(lines[0]).toContain("Underspending");
+    const lines = composePacingLines([item("under", p)], ctx);
+    expect(lines[0]).toBe("Underspending on Meta — Growth Guild");
     // The agreed figure, the projection and the gap — not just a verdict.
+    expect(lines[1]).toContain("August 2026");
     expect(lines[1]).toContain("$3,100");
     expect(lines[1]).toContain("$2,000");
     expect(lines[1]).toContain("$1,100");
@@ -238,14 +249,193 @@ describe("what the message says", () => {
 
   it("says what an exhausted budget means rather than only that it happened", () => {
     const p = pacing({ remainingBudget: 0, spendToDate: 3100, daysRemaining: 12 });
-    const lines = composePacingLines("exhausted", p, ctx);
-    expect(lines[0]).toContain("12 days left");
+    const lines = composePacingLines([item("exhausted", p, "google")], ctx);
+    expect(lines[0]).toBe("Google budget spent with 12 days left — Growth Guild");
     expect(lines.join(" ")).toContain("Delivery stops");
   });
 
   it("omits the link rather than printing a broken one", () => {
-    const lines = composePacingLines("under", pacing(), { ...ctx, dashboardUrl: null });
+    const lines = composePacingLines([item("under", pacing())], { ...ctx, dashboardUrl: null });
     expect(lines.some((l) => l.includes("http"))).toBe(false);
+  });
+
+  it("puts two platforms in ONE message, each under its own heading", () => {
+    const under = pacing({ status: "under", projectedSpend: 2000, projectedVariance: -1100 });
+    const over = pacing({
+      status: "over",
+      projectedSpend: 4200,
+      projectedVariance: 1100,
+      currency: "GBP",
+    });
+    const lines = composePacingLines(
+      [item("under", under, "meta"), item("over", over, "google")],
+      ctx,
+    );
+    expect(lines[0]).toBe("Budgets off pace on Meta and Google — Growth Guild");
+    expect(lines).toContain("Underspending on Meta");
+    expect(lines).toContain("Overspending on Google");
+    // Each platform in its own currency.
+    const google = lines.slice(lines.indexOf("Overspending on Google")).join(" ");
+    expect(google).toContain("£4,200");
+  });
+
+  it("builds a Slack body and a Discord body from the same message", () => {
+    const p = pacing({ status: "under", projectedSpend: 2000, projectedVariance: -1100 });
+    const slack = composePacingBody("slack", [item("under", p, "tiktok")], ctx) as {
+      text: string;
+      blocks: Array<{ text?: { text: string } }>;
+    };
+    expect(slack.text).toBe("Underspending on TikTok — Growth Guild");
+    expect(slack.blocks[0].text?.text.startsWith("*Underspending on TikTok")).toBe(true);
+
+    const discord = composePacingBody("discord", [item("under", p, "tiktok")], ctx) as {
+      content: string;
+    };
+    expect(discord.content.startsWith("**Underspending on TikTok")).toBe(true);
+  });
+});
+
+describe("what was last said is kept per platform", () => {
+  const T = new Date("2026-08-08T16:00:00Z");
+
+  it("round-trips through its stored form", () => {
+    const log: PacingAlertLog = {
+      meta: { kind: "under", at: T, month: "2026-08" },
+      google: { kind: "exhausted", at: NOW },
+    };
+    expect(readPacingAlertLog(writePacingAlertLog(log), NOW)).toEqual(log);
+  });
+
+  it("🔴 never carries a cooldown into the next month", () => {
+    /*
+     * Google's budget ran out on the last day of November and was reported.
+     * December's smaller budget is spent by the 4th: that is a new month's
+     * money, not a repeat, and must go out the first day it can be judged
+     * rather than three days later when November's cooldown lapses.
+     */
+    const lastDayOfNov = new Date("2026-11-30T18:23:00Z");
+    const log: PacingAlertLog = {
+      google: { kind: "exhausted", at: lastDayOfNov, month: "2026-11" },
+    };
+    const dec4 = new Date("2026-12-04T15:23:00Z");
+    const decemberSpent = pacing({
+      monthKey: "2026-12",
+      budget: 400,
+      spendToDate: 473,
+      remainingBudget: 0,
+      daysRemaining: 28,
+    });
+    const d = decide(decemberSpent, lastAlertFor(log, "google", "2026-12"), dec4);
+    expect(d).toEqual({ send: true, kind: "exhausted", reason: null });
+
+    // Within the same month it is still a repeat.
+    expect(lastAlertFor(log, "google", "2026-11")).toEqual({
+      at: lastDayOfNov,
+      status: "exhausted",
+    });
+  });
+
+  it("falls back to the clock for entries written before the month was kept", () => {
+    const log = readPacingAlertLog("exhausted", T);
+    expect(lastAlertFor(log, "meta", "2026-09")).toEqual({ at: T, status: "exhausted" });
+  });
+
+  it("applies a value written before platforms were recorded to every platform", () => {
+    /*
+     * The old code stored a bare verdict and never said which platform it was
+     * about. Read as applying to all of them, so the first run after the change
+     * does not repeat yesterday's message.
+     */
+    const log = readPacingAlertLog("under", T);
+    expect(lastAlertFor(log, "meta")).toEqual({ at: T, status: "under" });
+    expect(lastAlertFor(log, "google")).toEqual({ at: T, status: "under" });
+    expect(lastAlertFor(log, "tiktok")).toEqual({ at: T, status: "under" });
+    // With no time beside it, there is no cooldown to apply.
+    expect(readPacingAlertLog("under", null)).toEqual({});
+  });
+
+  it("reads anything unreadable as nothing said yet", () => {
+    expect(readPacingAlertLog(null, T)).toEqual({});
+    expect(readPacingAlertLog("{not json", T)).toEqual({});
+    expect(readPacingAlertLog("[]", T)).toEqual({});
+    expect(
+      readPacingAlertLog(
+        JSON.stringify({
+          meta: { kind: "sideways", at: T.toISOString() },
+          google: { kind: "over", at: "not a date" },
+          tiktok: { kind: "over", at: T.toISOString() },
+          bing: { kind: "under", at: T.toISOString() },
+        }),
+        T,
+      ),
+    ).toEqual({ tiktok: { kind: "over", at: T } });
+  });
+
+  it("keeps the platforms a message did not mention", () => {
+    const log: PacingAlertLog = { google: { kind: "over", at: T } };
+    const next = recordPacingAlerts(log, [{ platform: "meta", kind: "under" }], NOW);
+    expect(next).toEqual({
+      google: { kind: "over", at: T },
+      meta: { kind: "under", at: NOW },
+    });
+  });
+
+  it("🔴 two platforms drifting in opposite directions do NOT take turns every run", () => {
+    /*
+     * The bug this log exists for. With one verdict for the whole client, Meta
+     * "under" was sent, then Google's "over" read as a reversal and was sent,
+     * then Meta's "under" read as one again — a message on every run of the
+     * 3-hourly schedule. Replayed here run by run, the way the sender does it.
+     */
+    const metaUnder = pacing({ status: "under", projectedSpend: 2000, projectedVariance: -1100 });
+    const googleOver = pacing({ status: "over", projectedSpend: 4200, projectedVariance: 1100 });
+    const figures: Record<"meta" | "google", MonthPacing> = { meta: metaUnder, google: googleOver };
+
+    let stored: string | null = null;
+    let storedAt: Date | null = null;
+    const sentPerRun: number[] = [];
+
+    for (let run = 0; run < 8; run++) {
+      const now = new Date(NOW.getTime() + run * 3 * 3_600_000);
+      const log = readPacingAlertLog(stored, storedAt);
+      const due = (["meta", "google"] as const)
+        .map((platform) => ({ platform, d: decide(figures[platform], lastAlertFor(log, platform), now) }))
+        .filter(({ d }) => d.send)
+        .map(({ platform, d }) => ({ platform, kind: d.kind! }));
+      sentPerRun.push(due.length);
+      if (due.length > 0) {
+        stored = writePacingAlertLog(recordPacingAlerts(log, due, now));
+        storedAt = now;
+      }
+    }
+
+    // Both reported together on the first run, then a day of silence.
+    expect(sentPerRun).toEqual([2, 0, 0, 0, 0, 0, 0, 0]);
+  });
+
+  it("🔴 still breaks the cooldown when ONE platform reverses", () => {
+    const log: PacingAlertLog = {
+      meta: { kind: "under", at: new Date(NOW.getTime() - 86_400_000) },
+      google: { kind: "over", at: new Date(NOW.getTime() - 86_400_000) },
+    };
+    const metaNowOver = pacing({ status: "over", projectedSpend: 4200, projectedVariance: 1100 });
+    const googleStillOver = pacing({ status: "over", projectedSpend: 4200, projectedVariance: 1100 });
+    expect(decide(metaNowOver, lastAlertFor(log, "meta")).send).toBe(true);
+    expect(decide(googleStillOver, lastAlertFor(log, "google")).reason).toBe("cooldown");
+  });
+
+  it("the first run after the change sends at most the platform the old value did not cover", () => {
+    /*
+     * A client caught mid flip-flop under the old code: Google's "over" was the
+     * last thing stored. Meta is still under — one message about Meta, then the
+     * log covers both and the channel goes quiet.
+     */
+    const metaUnder = pacing({ status: "under", projectedSpend: 2000, projectedVariance: -1100 });
+    const googleOver = pacing({ status: "over", projectedSpend: 4200, projectedVariance: 1100 });
+    const at = new Date(NOW.getTime() - 3 * 3_600_000);
+    const log = readPacingAlertLog("over", at);
+    expect(decide(metaUnder, lastAlertFor(log, "meta")).send).toBe(true);
+    expect(decide(googleOver, lastAlertFor(log, "google")).reason).toBe("cooldown");
   });
 });
 

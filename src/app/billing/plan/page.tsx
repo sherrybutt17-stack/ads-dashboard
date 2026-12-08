@@ -109,7 +109,7 @@ export default async function ChoosePlanPage({
 
         <p className="mt-2 max-w-[68ch] text-[14px] leading-relaxed" style={{ color: "var(--text-secondary)" }}>
           Priced per client account, each month. Every plan includes any number of ad accounts per client and no seat
-          fees. Plans differ in connections, AI runs and support.
+          fees. Plans differ in connections, AI and support.
         </p>
 
         {testMode && (

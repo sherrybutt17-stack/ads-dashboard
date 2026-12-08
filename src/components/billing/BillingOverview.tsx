@@ -4,7 +4,8 @@ import { Icon, type IconName } from "@/components/Icon";
 import { ManageBillingButton, RefreshButton } from "@/components/billing/BillingButtons";
 import { ComingSoon } from "@/components/billing/ComingSoon";
 import {
-  AI_RUNS_LIVE,
+  PLAN_AI_LIVE,
+  aiBullet,
   TRIAL,
   clientAccountsLabel,
   firstOfNextMonthUtc,
@@ -457,16 +458,19 @@ function PlanCard({ view }: { view: BillingView }) {
         <Bullet>Every feature in your plan, any number of ad accounts per client, no seat fees</Bullet>
         {plan && (
           <Bullet>
-            {`${plan.aiRunsIncluded.toLocaleString("en-US")} AI runs per client account a month${
-              n > 0 ? ` (${(plan.aiRunsIncluded * n).toLocaleString("en-US")} in total)` : ""
-            }`}
-            {!AI_RUNS_LIVE && <ComingSoon />}
+            {aiBullet(plan).text +
+              (plan.id === "scale" && n > 0
+                ? ` (${(plan.aiRunsIncluded * n).toLocaleString("en-US")} in total)`
+                : "")}
+            {!PLAN_AI_LIVE && <ComingSoon />}
           </Bullet>
         )}
         {view.status === "trialing" && (
           <Bullet>
             {`Free trial: up to ${TRIAL.maxClientAccounts} client accounts` +
-              (AI_RUNS_LIVE ? ` and ${TRIAL.aiRunsPerAccount} AI runs each` : "")}
+              (PLAN_AI_LIVE && plan?.id === "scale"
+                ? ` and ${TRIAL.askAnswersPerAccount} answers each`
+                : "")}
           </Bullet>
         )}
         {view.setupFeeWaived && (

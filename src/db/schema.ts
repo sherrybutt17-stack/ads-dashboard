@@ -530,6 +530,11 @@ export const clients = pgTable(
      * the cooldown. A timestamp alone would either repeat a stale warning daily
      * or sit silent through a change of direction, and the second is the one
      * that costs money.
+     *
+     * 🔴 The status is kept PER PLATFORM, as JSON keyed by platform with each
+     * platform's own time — `PacingAlertLog` in `src/lib/alerts/pacing.ts`
+     * says why and reads the older bare-verdict values. `lastPacingAlertAt`
+     * is when the last message of any kind went out.
      */
     lastPacingAlertAt: timestamp("last_pacing_alert_at", {
       withTimezone: true,
@@ -3287,3 +3292,101 @@ export const stripeEvents = pgTable(
 );
 
 export type StripeEventRow = typeof stripeEvents.$inferSelect;
+
+/* ------------------------------------------------------------------ *
+ * AI: the cost ledger and "Ask about [client]" (0039)
+ * ------------------------------------------------------------------ */
+
+/**
+ * One row per AI request the app makes, and what it cost.
+ *
+ * 🔴 The answers allowance and the 40-a-day guard are counted from these rows,
+ * not from memory: `rateLimit` lives in one serverless instance and forgets on
+ * a cold start. So a row is written BEFORE the model is called (`started`) and
+ * finished after. One left `started` belongs to a request that was killed and
+ * is never counted against the allowance.
+ *
+ * `agencyId` is the CLIENT's agency, never the signed-in person's: a platform
+ * login opens every agency's clients, and the allowance is the client's
+ * agency's.
+ */
+export const aiUsage = pgTable(
+  "ai_usage",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    agencyId: uuid("agency_id")
+      .notNull()
+      .references(() => agencies.id, { onDelete: "cascade" }),
+    /** Clients are archived, not deleted; SET NULL keeps the cost if one ever is. */
+    clientId: uuid("client_id").references(() => clients.id, { onDelete: "set null" }),
+    /** Text, not a foreign key: the shared-password session's id is 'shared'. */
+    actor: text("actor"),
+    /** 'ask' | 'summary' — validated in code. */
+    feature: text("feature").notNull(),
+    /** 'full' | 'quick' for Ask; null for features without tiers. */
+    tier: text("tier"),
+    model: text("model").notNull(),
+    /** The model that actually served the request, when the API says. */
+    servedModel: text("served_model"),
+    /** 'started', then answered | cannot_answer | clarify | refused | failed. */
+    status: text("status").notNull().default("started"),
+    /** Whether it used one of the agency's answers this month. */
+    counted: boolean("counted").notNull().default(false),
+    calls: integer("calls").notNull().default(0),
+    inputTokens: integer("input_tokens").notNull().default(0),
+    outputTokens: integer("output_tokens").notNull().default(0),
+    cacheReadTokens: integer("cache_read_tokens").notNull().default(0),
+    cacheWriteTokens: integer("cache_write_tokens").notNull().default(0),
+    /** Millionths of a US dollar, from the price list in `lib/ai/usage.ts`. */
+    costMicros: bigint("cost_micros", { mode: "number" }).notNull().default(0),
+    durationMs: integer("duration_ms"),
+    error: text("error"),
+    finishedAt: timestamp("finished_at", { withTimezone: true }),
+  },
+  (t) => [
+    index("ai_usage_agency_created_idx").on(t.agencyId, t.createdAt),
+    index("ai_usage_client_created_idx").on(t.clientId, t.createdAt),
+  ],
+);
+
+export type AiUsageRow = typeof aiUsage.$inferSelect;
+
+/**
+ * Each question asked in "Ask about [client]" and the answer shown, so the
+ * team sees the history and a follow-up can carry the earlier turns. Email
+ * addresses and phone numbers are removed from the question before it is
+ * stored or sent.
+ */
+export const askAnswers = pgTable(
+  "ask_answers",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    clientId: uuid("client_id")
+      .notNull()
+      .references(() => clients.id, { onDelete: "cascade" }),
+    agencyId: uuid("agency_id")
+      .notNull()
+      .references(() => agencies.id, { onDelete: "cascade" }),
+    usageId: uuid("usage_id").references(() => aiUsage.id, { onDelete: "set null" }),
+    /** A conversation: follow-ups share the first question's thread. */
+    threadId: uuid("thread_id").notNull(),
+    actor: text("actor"),
+    question: text("question").notNull(),
+    answer: text("answer").notNull().default(""),
+    status: text("status").notNull(),
+    tier: text("tier").notNull(),
+    counted: boolean("counted").notNull().default(false),
+    /** Figures in the answer that match nothing the dashboard computed. */
+    flagged: jsonb("flagged"),
+    /** Which platforms and periods the answer was built from. */
+    sources: jsonb("sources"),
+  },
+  (t) => [
+    index("ask_answers_client_created_idx").on(t.clientId, t.createdAt),
+    index("ask_answers_thread_idx").on(t.threadId, t.createdAt),
+  ],
+);
+
+export type AskAnswerRow = typeof askAnswers.$inferSelect;

@@ -3,6 +3,7 @@ import { notFound, redirect } from "next/navigation";
 import { after } from "next/server";
 import type { CSSProperties } from "react";
 import { getClientForSession } from "@/lib/clients";
+import { askAllowedForClient } from "@/lib/ai/access";
 import { getSessionUser, canAccessSlug, isAgencyOperator } from "@/lib/auth";
 import { refreshIfStale } from "@/lib/meta/sync";
 import { refreshGoogleIfStale } from "@/lib/google/sync";
@@ -125,6 +126,7 @@ export default async function ClientBoardPage({
         boardHref={withRange(`/c/${slug}/board`, kept)}
         reportHref={`/c/${slug}/report?${carried}`}
         presentHref={`/c/${slug}/present?${carried}`}
+        askHref={staff && askAllowedForClient(client) ? `/c/${slug}/ask` : undefined}
       />
 
       <div className="app-frame flex min-w-0 flex-1 flex-col">

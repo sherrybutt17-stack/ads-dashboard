@@ -944,6 +944,50 @@ CREATE TABLE stripe_events (
   processed_at timestamptz
 );
 CREATE INDEX stripe_events_received_idx ON stripe_events (received_at);
+
+CREATE TABLE ai_usage (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  created_at timestamptz NOT NULL DEFAULT now(),
+  agency_id uuid NOT NULL,
+  client_id uuid,
+  actor text,
+  feature text NOT NULL,
+  tier text,
+  model text NOT NULL,
+  served_model text,
+  status text NOT NULL DEFAULT 'started',
+  counted boolean NOT NULL DEFAULT false,
+  calls integer NOT NULL DEFAULT 0,
+  input_tokens integer NOT NULL DEFAULT 0,
+  output_tokens integer NOT NULL DEFAULT 0,
+  cache_read_tokens integer NOT NULL DEFAULT 0,
+  cache_write_tokens integer NOT NULL DEFAULT 0,
+  cost_micros bigint NOT NULL DEFAULT 0,
+  duration_ms integer,
+  error text,
+  finished_at timestamptz
+);
+CREATE INDEX ai_usage_agency_created_idx ON ai_usage (agency_id, created_at);
+CREATE INDEX ai_usage_client_created_idx ON ai_usage (client_id, created_at);
+
+CREATE TABLE ask_answers (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  created_at timestamptz NOT NULL DEFAULT now(),
+  client_id uuid NOT NULL,
+  agency_id uuid NOT NULL,
+  usage_id uuid,
+  thread_id uuid NOT NULL,
+  actor text,
+  question text NOT NULL,
+  answer text NOT NULL DEFAULT '',
+  status text NOT NULL,
+  tier text NOT NULL,
+  counted boolean NOT NULL DEFAULT false,
+  flagged jsonb,
+  sources jsonb
+);
+CREATE INDEX ask_answers_client_created_idx ON ask_answers (client_id, created_at);
+CREATE INDEX ask_answers_thread_idx ON ask_answers (thread_id, created_at);
 `;
 
 /**

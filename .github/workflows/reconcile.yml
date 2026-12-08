@@ -150,7 +150,8 @@ jobs:
           # and alerting on stale ones would report a drift that the same run
           # just corrected. Safe at this cadence — every suppression rule lives
           # in `decidePacingAlert`, so a client hears at most one message per
-          # week per direction, and only during their own working hours.
+          # platform per week per direction, and only during their own working
+          # hours.
           # No-op until a client has both a budget and an alert destination.
           # A reconcile that failed above corrected nothing, so the figures this
           # reads are the ones it would have read without that run.

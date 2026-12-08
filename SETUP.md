@@ -149,11 +149,20 @@ sequence:
   there before never see a plan step, a Billing page or a client limit. Apply
   0036 and 0037 first. To undo: deploy the previous code, then
   `DROP TABLE IF EXISTS stripe_events, agency_billing;`.
+- **`0039_ai_ask.sql`** — the `ai_usage` table (one row per AI request and
+  what it cost) and the `ask_answers` table behind **Ask about [client]**.
+  🔴 **Apply this BEFORE deploying the code that reads it.** Without it Ask
+  answers "not available" and written summaries are drafted as before with
+  their cost unrecorded; nothing else breaks. Purely additive: no agency or
+  client gets a row. Ask itself is a pilot on Growth Guild's own clients only
+  (`src/lib/ai/access.ts`), and needs `OPENAI_API_KEY` set in Vercel (§5g). To
+  undo: deploy the previous code, then `DROP TABLE IF EXISTS ask_answers, ai_usage;`.
 
-0036, 0037 and 0038 are safe to re-run, and each is tested against a real
+0036, 0037, 0038 and 0039 are safe to re-run, and each is tested against a real
 Postgres (`src/db/support-tickets-migration.test.ts`,
 `src/db/platform-roles-migration.test.ts` — the second also runs over an
-earlier draft of 0037 — and `src/db/verispend-billing-migration.test.ts`).
+earlier draft of 0037 — `src/db/verispend-billing-migration.test.ts` and
+`src/db/ai-ask-migration.test.ts`).
 
 The ordered three are guarded and safe to re-run, deliberately with no wrapping
 transaction: a half-applied migration you can simply run again is worth more
@@ -1053,6 +1062,31 @@ client accounts the agency has then: every client that is not archived.
 number, with no proration.
 
 ---
+
+## 5g · Ask about [client] — OpenAI
+
+"Ask about [client]" answers the team's questions from a client's own figures.
+It runs on OpenAI's Responses API. Set one environment variable in Vercel:
+
+```
+OPENAI_API_KEY=sk-...      # platform.openai.com/api-keys
+```
+
+Optional, to change models without a code change (OpenAI retires models
+often). Use a reasoning model from the same family — Ask always sends a
+reasoning effort (medium for full answers, low for quick ones), which older
+non-reasoning models refuse:
+
+```
+OPENAI_ASK_MODEL=gpt-6.2-sol        # full answers (the default)
+OPENAI_ASK_QUICK_MODEL=gpt-6-luna   # quick answers, past the month's allowance (the default)
+```
+
+It is a pilot on Growth Guild's own clients only (`src/lib/ai/access.ts`) and
+needs migration 0039 (§1b). Without the key the page says Ask isn't switched
+on; nothing else changes. Requests are sent with `store: false`, so OpenAI
+keeps no conversation between calls. Every request is recorded in `ai_usage`
+with its tokens and cost (prices in `src/lib/ai/usage.ts`).
 
 ## 6 · Verify end to end
 

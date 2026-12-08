@@ -35,8 +35,13 @@ import { join, dirname, resolve } from "node:path";
 
 const SRC = resolve(__dirname, "..");
 
-/** Modules that must never be reachable by value from the browser. */
-const FORBIDDEN = ["@/db/schema", "@/db"];
+/**
+ * Modules that must never be reachable by value from the browser. The AI
+ * SDKs joined with "Ask about [client]": its client component takes its
+ * labels from `lib/ai/ask/shared.ts` so the SDKs — and the API keys and model
+ * calls behind them — stay on the server.
+ */
+const FORBIDDEN = ["@/db/schema", "@/db", "@anthropic-ai/sdk", "openai"];
 
 function walkFiles(dir: string, out: string[] = []): string[] {
   for (const entry of readdirSync(dir)) {

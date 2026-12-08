@@ -24,7 +24,7 @@ export const metadata: Metadata = {
  */
 export default function PrivacyPage() {
   return (
-    <PublicPage title="Privacy policy" updated="23 October 2026">
+    <PublicPage title="Privacy policy" updated="4 December 2026">
       <p>
         This policy covers the Growth Guild reporting dashboard — the application
         that joins advertising spend to CRM outcomes for our clients. An agency
@@ -103,15 +103,19 @@ export default function PrivacyPage() {
         the next section.
       </p>
       <p>
-        <strong>Service providers.</strong> A small number of providers process
+        <strong>Service providers.</strong>{" "}A small number of providers process
         data for us, each only to run the part of the application named here:
         Vercel (hosting) and Neon (database) for everything above; Resend, to
         deliver report emails, which carry a link and never figures; and, only
         where these features are switched on, Anthropic, which writes the
         plain-English summary of a report from its aggregated figures (never
-        contact details), and a PDF rendering service (Browserless or PDFShift),
-        which turns a report page into a PDF when one is requested. None of them
-        may use the data for their own purposes.
+        contact details); OpenAI, which answers the agency team&rsquo;s
+        questions about a client from the same aggregated figures and the
+        question asked (the application never gives it contact details, and
+        email addresses and phone numbers typed into a question are removed
+        before it is sent); and a PDF rendering service (Browserless or
+        PDFShift), which turns a report page into a PDF when one is requested.
+        None of them may use the data for their own purposes.
       </p>
       <p>
         Reporting data is retained for as long as the client is with us, and

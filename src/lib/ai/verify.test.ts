@@ -162,6 +162,37 @@ describe("dates and other non-figures", () => {
     expect(verifyFigures(draft, ALLOWED).ok).toBe(true);
   });
 
+  it("ignores a range inside one month written day first — '13–19 Dec 2026'", () => {
+    const r = verifyFigures("From 13–19 Dec 2026 spend was $5,000.", [{ value: 5000, kind: "money", label: "Ad spend" }]);
+    expect(r).toMatchObject({ ok: true, checked: 1 });
+  });
+
+  it("🔴 still checks a figure that only sits before a dash and a date", () => {
+    const allowed = [{ value: 46, kind: "count" as const, label: "Leads" }, { value: 61.9, kind: "money" as const, label: "CPL" }];
+    expect(verifyFigures("Leads rose to 52 — 3 Dec was the busiest day.", allowed).issues.map((i) => i.token)).toEqual(["52"]);
+    expect(verifyFigures("Cost per lead fell to $38 — 3 Dec was the low.", allowed).issues.map((i) => i.token)).toEqual(["$38"]);
+    expect(verifyFigures("Cost per lead was $61.90 — 3 Dec was the low.", allowed).ok).toBe(true);
+    expect(verifyFigures("At 9:30 – 13 Dec, 46 leads.", allowed).ok).toBe(true);
+  });
+
+  it("🔴 reads a day range only before a real month name, so ranges of figures stay checked", () => {
+    const allowed = [{ value: 46, kind: "count" as const, label: "Leads" }];
+    const tokens = (t: string) => verifyFigures(t, allowed).issues.map((i) => i.token);
+    // The range's first figure is checked. (The second is read as a date by the
+    // older day-month rule — "15 mar…keting" — as it always has been.)
+    expect(tokens("We saw 10–15 marketing leads a day.")).toEqual(["10"]);
+    expect(tokens("Across 2-3 separate campaigns.")).toEqual(["2"]);
+    expect(tokens("Of the open deals, 2–3 may close.")).toEqual(["2"]);
+    expect(tokens("From 13-19 December, 46 leads.")).toEqual([]);
+    expect(tokens("Spend of $12–19 Dec")).toEqual(["$12"]);
+  });
+
+  it("ignores a month written as a key, as Ask names periods", () => {
+    const r = verifyFigures("In 2026-10 spend was $5,000.", [{ value: 5000, kind: "money", label: "Ad spend" }]);
+    expect(r.ok).toBe(true);
+    expect(r.checked).toBe(1);
+  });
+
   it("ignores years, ISO dates and clock times", () => {
     const draft =
       "Since 2026 the account has run steadily; the 2026-08-10 row and the 9:30 am call are both fine.";

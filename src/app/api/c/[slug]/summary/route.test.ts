@@ -128,10 +128,19 @@ const generateSummary = vi.fn(async (_brief: ReportBrief, framing: Framing) => (
   model: "test-model",
   retried: false,
 }));
+/** The cost ledger, faked: what the route records about a draft's cost. */
+const recordUsage = vi.fn<(...args: unknown[]) => Promise<void>>(async () => {});
+vi.mock("@/lib/ai/ledger", () => ({
+  recordUsage: (...args: unknown[]) => recordUsage(...args),
+}));
+
 vi.mock("@/lib/ai/summary", async () => ({
   // The real framings, so the schemas are built from the list the panel uses.
   ...(await vi.importActual<typeof import("@/lib/ai/framings")>("@/lib/ai/framings")),
-  SummaryUnavailable: class SummaryUnavailable extends Error {},
+  SummaryUnavailable: class SummaryUnavailable extends Error {
+    spent?: unknown;
+  },
+  SUMMARY_MODEL: "claude-opus-5",
   summariesConfigured: () => true,
   generateSummary: (...args: unknown[]) =>
     generateSummary(...(args as Parameters<typeof generateSummary>)),
@@ -316,6 +325,35 @@ describe("the platform a request names", () => {
     expect(saveDraft).toHaveBeenCalledWith(period("meta"), expect.anything(), SESSION.userId);
     expect(saveEdits).toHaveBeenCalledWith(period("meta"), "summary", expect.anything(), SESSION.userId);
     expect(publishSummary).toHaveBeenCalledWith(period("meta"), "summary", SESSION.userId);
+  });
+});
+
+describe("the cost of a draft, in the AI ledger", () => {
+  it("records a draft's tokens against the client's agency — measurement only", async () => {
+    const own = { ...CLIENT, id: "33333333-3333-3333-3333-333333333333", agencyId: "agency-9" } as Client;
+    getClientForSession.mockResolvedValue(own);
+    expect((await generate({ platform: "meta", framing: "summary" })).status).toBe(200);
+    expect(recordUsage).toHaveBeenCalledWith(
+      expect.objectContaining({ agencyId: "agency-9", clientId: own.id, feature: "summary", status: "answered" }),
+    );
+  });
+
+  it("records a draft that failed after a paid call, and still answers 503", async () => {
+    const own = { ...CLIENT, id: "44444444-4444-4444-4444-444444444444", agencyId: "agency-9" } as Client;
+    getClientForSession.mockResolvedValue(own);
+    const { SummaryUnavailable } = await import("@/lib/ai/summary");
+    const err = new SummaryUnavailable("The model did not return a usable draft.") as Error & { spent?: unknown };
+    err.spent = {
+      usage: { inputTokens: 3000, outputTokens: 600, cacheReadTokens: 0, cacheWriteTokens: 0 },
+      calls: 2,
+      servedModel: "claude-opus-5",
+    };
+    generateSummary.mockRejectedValueOnce(err);
+    const res = await generate({ platform: "meta", framing: "summary" });
+    expect(res.status).toBe(503);
+    expect(recordUsage).toHaveBeenCalledWith(
+      expect.objectContaining({ feature: "summary", status: "failed", calls: 2, model: "claude-opus-5" }),
+    );
   });
 });
 

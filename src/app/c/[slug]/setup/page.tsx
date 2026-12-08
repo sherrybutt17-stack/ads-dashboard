@@ -3,6 +3,7 @@ import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { pipelineStages } from "@/db/schema";
 import { getClientForSession, webhookUrlFor } from "@/lib/clients";
+import { askAllowedForClient } from "@/lib/ai/access";
 import { runHealthChecks } from "@/lib/health";
 import { getSessionUser, isAgencyOperator, isSuperadmin } from "@/lib/auth";
 import { platformCan } from "@/lib/platform-roles";
@@ -137,6 +138,7 @@ export default async function SetupPage({
           session={session}
           staff
           brandingEditable={branding.clientEditable}
+          askHref={askAllowedForClient(client) ? `/c/${slug}/ask` : undefined}
         />
       }
     >

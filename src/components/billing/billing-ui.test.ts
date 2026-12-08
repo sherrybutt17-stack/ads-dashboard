@@ -74,7 +74,7 @@ const overview = (v: BillingView, welcome: "buy" | "trial" | "waiting" | null = 
 const text = (html: string) => html.replace(/<[^>]+>/g, "");
 
 describe("BillingOverview", () => {
-  it("shows an active plan: price, accounts, AI runs, next invoice and the card", () => {
+  it("shows an active plan: price, accounts, the plan's AI, next invoice and the card", () => {
     const html = overview(view());
     const t = text(html);
     expect(html).toContain(">Billing</h1>");
@@ -83,7 +83,10 @@ describe("BillingOverview", () => {
     expect(html).toContain('<span class="badge badge-good">Active</span>');
     expect(t).toContain("$60a month · 5 client accounts × $12");
     expect(t).toContain("Every feature in your plan, any number of ad accounts per client, no seat fees");
-    expect(t).toContain("40 AI runs per client account a month (200 in total)Coming soon");
+    // Growth's AI carries no unit: nothing on it is counted.
+    expect(t).toContain("AI-written notes, plus a monthly report and a Monday briefComing soon");
+    expect(t).not.toContain("AI runs");
+    expect(t).not.toContain("in total");
     expect(t).toContain("Next invoiceDec 1 · $60.00");
     expect(t).toContain("Charged toVisa •• 4242");
     expect(t).toContain("•••• •••• •••• 4242");
@@ -186,9 +189,9 @@ describe("BillingOverview", () => {
   }
 
   it("lists the trial's own limits while trialing", () => {
-    // No AI runs promised for the trial while AI isn't live.
+    // No answers promised for the trial while the plans' AI isn't live.
     expect(text(overview(trialing()))).toContain("Free trial: up to 10 client accounts");
-    expect(text(overview(trialing()))).not.toContain("10 AI runs each");
+    expect(text(overview(trialing()))).not.toContain("answers each");
     expect(text(overview(view()))).not.toContain("Free trial: up to");
   });
 
@@ -245,7 +248,7 @@ describe("BillingOverview", () => {
   it("prices zero client accounts honestly", () => {
     const t = text(overview(view({ clientAccounts: 0, monthlyAmount: 0, billedClients: [], billedClientsTotal: 0 })));
     expect(t).toContain("$0a month · no client accounts yet");
-    expect(t).toContain("40 AI runs per client account a month");
+    expect(t).toContain("AI-written notes, plus a monthly report and a Monday brief");
     expect(t).not.toContain("in total");
   });
 
@@ -419,15 +422,19 @@ describe("PlanPicker", () => {
     expect(at("Starter")).toBeLessThan(at("Growth"));
     expect(at("Growth")).toBeLessThan(at("Scale"));
     for (const price of ["$7/ client account", "$12/ client account", "$18/ client account"]) expect(t).toContain(price);
-    for (const runs of ["10 AI runs per client account", "40 AI runs per client account", "100 AI runs per client account"]) {
-      expect(t).toContain(`${runs}Coming soon`);
+    for (const line of [
+      "AI-written weekly and monthly notes for each client",
+      "AI-written notes, plus a monthly report and a Monday brief",
+      "Ask about any client: 100 answers per client account a month",
+    ]) {
+      expect(t).toContain(`${line}Coming soon`);
     }
+    expect(t).not.toContain("AI runs");
     expect(t).toContain("CRM and ad platform connections");
     expect(t).toContain("Named account manager and onboarding calls");
     // Built features carry no tag; unbuilt ones do.
     expect(t).not.toContain("CRM and ad platform connectionsComing soon");
     expect(t).toContain("Analytics, search and social connectionsComing soon");
-    expect(t).toContain("AI assistant for each client, across all their connected accountsComing soon");
     expect(html.match(/>Popular</g)).toHaveLength(1);
 
     const tiles = html.split("<button").filter((b) => b.includes("aria-pressed="));
@@ -437,7 +444,7 @@ describe("PlanPicker", () => {
     expect(pressed[0]).toContain("Growth");
   });
 
-  it("estimates from the agency's own count: 8 on Growth is $96 a month and 320 AI runs", () => {
+  it("estimates from the agency's own count: 8 on Growth is $96 a month, with no AI count", () => {
     const html = picker();
     const t = text(html);
     expect(html).toMatch(/<input[^>]*value="8"/);
@@ -446,8 +453,9 @@ describe("PlanPicker", () => {
     expect(html).toContain('aria-label="Fewer"');
     expect(html).toContain('aria-label="More"');
     expect(t).toContain("client accounts on Growth");
-    // AI runs are listed, and say they aren't here yet.
-    expect(t).toContain("$96a month · 320 AI runsComing soon");
+    // Growth counts nothing, so the estimate is the price alone.
+    expect(t).toContain("$96a month");
+    expect(t).not.toContain("$96a month ·");
     expect(t).toContain("An estimate. You’re billed for the client accounts you actually have on the 1st of each month.");
   });
 

@@ -153,6 +153,25 @@ const CASES: Case[] = [
     allowed: false,
     why: "🔴 a client publishing prose onto their own report",
   },
+  /*
+   * "Ask about [client]" is for the agency's team only: nothing a client
+   * login does may use AI. Denied for the same reason as the summary — it is
+   * not on the allow-list — and pinned so it never quietly joins it.
+   */
+  {
+    path: "/api/c/acme/ask",
+    method: "POST",
+    slugs: MINE,
+    allowed: false,
+    why: "🔴 a client asking the AI about their own account",
+  },
+  {
+    path: "/api/c/acme/ask",
+    method: "GET",
+    slugs: MINE,
+    allowed: false,
+    why: "🔴 a client reading the agency's questions about them",
+  },
 ];
 
 describe("proxy carve-out for client-role users", () => {

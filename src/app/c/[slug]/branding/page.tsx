@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { getClientForSession } from "@/lib/clients";
+import { askAllowedForClient } from "@/lib/ai/access";
 import { getSessionUser, canAccessSlug, isAgencyOperator } from "@/lib/auth";
 import { getClientBranding } from "@/lib/branding-store";
 import { ClientBrandingForm } from "@/components/ClientBrandingForm";
@@ -54,6 +55,7 @@ export default async function ClientBrandingPage({
           session={session}
           staff={staff}
           brandingEditable={branding.clientEditable}
+          askHref={staff && askAllowedForClient(client) ? `/c/${slug}/ask` : undefined}
         />
       }
     >

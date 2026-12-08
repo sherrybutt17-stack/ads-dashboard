@@ -4,6 +4,7 @@ import { z } from "zod";
 import { renderBrief, type ReportBrief } from "./brief";
 import { verifyFigures, describeIssues, type VerifyResult } from "./verify";
 import { FRAMING_LABEL, type Framing } from "./framings";
+import { NO_USAGE, addUsage, usageOf, type TokenUsage } from "./claude";
 
 /**
  * The written weekly summary.
@@ -79,6 +80,25 @@ const DraftSchema = z.object({
     ),
 });
 
+/**
+ * The output format, read leniently: a reply that is not valid JSON for the
+ * schema — cut off at max_tokens, or a refusal — becomes "no draft" (null)
+ * rather than a thrown parse error. The SDK's own parser throws, and the throw
+ * discards the response and with it what the call cost; this way the failure
+ * reaches `ask()`'s no-draft branch, which keeps the usage for the ledger.
+ */
+const strictFormat = zodOutputFormat(DraftSchema);
+const DRAFT_FORMAT: typeof strictFormat = {
+  ...strictFormat,
+  parse: (content: string) => {
+    try {
+      return strictFormat.parse(content);
+    } catch {
+      return null as unknown as ReturnType<typeof strictFormat.parse>;
+    }
+  },
+};
+
 export interface SummaryDraft {
   framing: Framing;
   headline: string;
@@ -90,11 +110,39 @@ export interface SummaryDraft {
   model: string;
   /** True when the first attempt was rejected and a correction was requested. */
   retried: boolean;
+  /** Tokens across every call this draft took, for the cost ledger. */
+  usage?: TokenUsage;
+  calls?: number;
+  /** The model the API said served the last call. */
+  servedModel?: string | null;
 }
 
-export class SummaryUnavailable extends Error {}
+/**
+ * The draft could not be written. `spent` is what the attempt had already
+ * cost, when any model call went through — the route records it, so the cost
+ * ledger does not show a failed draft as free.
+ */
+export class SummaryUnavailable extends Error {
+  spent?: { usage: TokenUsage; calls: number; servedModel: string | null };
+}
+
+function withSpent(
+  err: SummaryUnavailable,
+  earlier: { usage: TokenUsage; calls: number; servedModel: string | null },
+): SummaryUnavailable {
+  const mine = err.spent ?? { usage: NO_USAGE, calls: 0, servedModel: null };
+  err.spent = {
+    usage: addUsage(earlier.usage, mine.usage),
+    calls: earlier.calls + mine.calls,
+    servedModel: mine.servedModel ?? earlier.servedModel,
+  };
+  return err;
+}
 
 const MODEL = "claude-opus-5";
+
+/** For the cost ledger, which records a failed draft's spend under it. */
+export const SUMMARY_MODEL = MODEL;
 
 export function summariesConfigured(): boolean {
   return Boolean(process.env.ANTHROPIC_API_KEY);
@@ -121,7 +169,11 @@ ${FRAMING_BRIEF[framing]}`;
 
   const messages: Anthropic.MessageParam[] = [{ role: "user", content: prompt }];
 
-  let draft = await ask(client, messages);
+  const first = await ask(client, messages);
+  let draft = first.draft;
+  let usage: TokenUsage = addUsage(NO_USAGE, first.usage);
+  let calls = 1;
+  let servedModel = first.servedModel;
   let verification = verifyFigures(`${draft.headline}\n${draft.body}`, brief.allowed);
   let retried = false;
 
@@ -146,7 +198,17 @@ ${FRAMING_BRIEF[framing]}`;
           .join(", ")}. Rewrite using only figures from the brief. If a sentence needs a number you do not have, drop the sentence.`,
       },
     );
-    const second = await ask(client, messages);
+    let again;
+    try {
+      again = await ask(client, messages);
+    } catch (err) {
+      // The first draft was paid for too.
+      throw err instanceof SummaryUnavailable ? withSpent(err, { usage, calls, servedModel }) : err;
+    }
+    const second = again.draft;
+    usage = addUsage(usage, again.usage);
+    calls++;
+    servedModel = again.servedModel;
     const secondCheck = verifyFigures(`${second.headline}\n${second.body}`, brief.allowed);
     // Keep whichever attempt is cleaner — a retry that gets worse is not an
     // improvement, and there is no reason to prefer it merely for being later.
@@ -164,30 +226,39 @@ ${FRAMING_BRIEF[framing]}`;
     warning: describeIssues(verification),
     model: MODEL,
     retried,
+    usage,
+    calls,
+    servedModel,
   };
 }
 
 async function ask(
   client: Anthropic,
   messages: Anthropic.MessageParam[],
-): Promise<{ headline: string; body: string }> {
+): Promise<{
+  draft: { headline: string; body: string };
+  usage: TokenUsage;
+  servedModel: string | null;
+}> {
   try {
     const response = await client.messages.parse({
       model: MODEL,
       max_tokens: 4000,
       system: SYSTEM,
       thinking: { type: "adaptive" },
-      output_config: { format: zodOutputFormat(DraftSchema) },
+      output_config: { format: DRAFT_FORMAT },
       messages,
     });
 
     const parsed = response.parsed_output;
     if (!parsed) {
-      throw new SummaryUnavailable(
+      const err = new SummaryUnavailable(
         "The model did not return a usable draft. Try again, or write the summary by hand.",
       );
+      err.spent = { usage: usageOf(response), calls: 1, servedModel: response.model ?? null };
+      throw err;
     }
-    return parsed;
+    return { draft: parsed, usage: usageOf(response), servedModel: response.model ?? null };
   } catch (err) {
     if (err instanceof SummaryUnavailable) throw err;
     /*

@@ -1,4 +1,6 @@
 import type { MonthPacing } from "@/lib/budgets";
+import { monthLabel } from "@/lib/commentary/model";
+import { AD_PLATFORMS, PLATFORM_LABEL, type AdPlatform } from "@/lib/platforms";
 import type { AlertTarget } from "./compose";
 
 /**
@@ -20,7 +22,8 @@ import type { AlertTarget } from "./compose";
  * **2 · Alerting on the same thing every day.** A client 20% underspent on the
  * 8th is still 20% underspent on the 9th. Repeating it daily is how a channel
  * gets muted, and a muted channel loses the lead alerts too.
- * `COOLDOWN_DAYS` holds a repeat of the SAME verdict.
+ * `COOLDOWN_DAYS` holds a repeat of the SAME verdict on the SAME platform —
+ * see `PacingAlertLog` for why the platform is part of it.
  *
  * **3 · Sitting silent through a reversal.** The mirror of the above, and the
  * expensive one: a client that was underspending and is now overspending has a
@@ -87,7 +90,7 @@ export interface PacingAlertDecision {
 }
 
 export interface PacingAlertState {
-  /** When the last pacing alert for this client went out. */
+  /** When the last pacing alert about this platform's budget went out. */
   at: Date | null;
   /** What that alert said — compared, so a reversal is never suppressed. */
   status: string | null;
@@ -166,6 +169,159 @@ export function decidePacingAlert(opts: {
 }
 
 /* ------------------------------------------------------------------ *
+ * What was last said, per platform
+ * ------------------------------------------------------------------ */
+
+/**
+ * The last alert about each platform's budget, and when it went out.
+ *
+ * 🔴 Kept per PLATFORM, not per client. Meta, Google and TikTok each have
+ * their own budget and their own verdict. With one slot for the whole client,
+ * a client underspending on Meta while overspending on Google flip-flopped:
+ * Meta "under" was recorded and sent; on the next run Google's "over" differed
+ * from it, read as a reversal and was sent; on the run after, Meta's "under"
+ * differed from THAT and was sent again — a message on every run of the
+ * 3-hourly schedule instead of one a week. A verdict is now compared only with
+ * what was last said about the same platform.
+ *
+ * Stored as JSON in `clients.last_pacing_alert_status`, keyed by platform:
+ * `{"meta":{"kind":"under","at":"2026-12-04T15:23:00.000Z","month":"2026-12"}}`.
+ *
+ * ⚠️ Rolling back to code from before this log sends each recently alerted
+ * client's last pacing message once more, because that code compares the
+ * column with a bare verdict. To avoid it, turn each log back into its newest
+ * verdict first, then roll back:
+ *
+ *   UPDATE clients SET last_pacing_alert_status = (
+ *     SELECT e.value->>'kind' FROM jsonb_each(last_pacing_alert_status::jsonb) AS e
+ *     ORDER BY (e.value->>'at')::timestamptz DESC LIMIT 1)
+ *   WHERE last_pacing_alert_status LIKE '{%';
+ */
+export type PacingAlertLog = Partial<Record<AdPlatform, PacingAlertEntry>>;
+
+export interface PacingAlertEntry {
+  kind: PacingAlertKind;
+  at: Date;
+  /**
+   * The month the alert was about ("2026-11"). A cooldown never carries into
+   * the next month: a new month's budget running out is a new fact, and last
+   * month's "budget spent" held this month's back for days. Absent on entries
+   * written before it was recorded, which then fall back to the clock alone.
+   */
+  month?: string;
+}
+
+const KINDS: readonly PacingAlertKind[] = ["under", "over", "exhausted"];
+
+function isKind(value: unknown): value is PacingAlertKind {
+  return typeof value === "string" && (KINDS as readonly string[]).includes(value);
+}
+
+/**
+ * Reads the stored log.
+ *
+ * Two shapes. The current one is the JSON above. The old one is a bare
+ * verdict ("under"), with its time in `last_pacing_alert_at`, written before
+ * the platform was recorded — so which platform it was about is unknown, and
+ * it is applied to all of them. That costs at most one message about a
+ * platform in the other direction, and stops the first run after the change
+ * from repeating yesterday's message.
+ *
+ * Anything unreadable reads as "nothing said yet": the worst it can cost is
+ * one message earlier than the cooldown would have allowed.
+ */
+export function readPacingAlertLog(
+  status: string | null,
+  at: Date | null,
+): PacingAlertLog {
+  if (!status) return {};
+  const value = status.trim();
+
+  if (isKind(value)) {
+    if (!at) return {};
+    const log: PacingAlertLog = {};
+    for (const platform of AD_PLATFORMS) log[platform] = { kind: value, at };
+    return log;
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(value);
+  } catch {
+    return {};
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+
+  const log: PacingAlertLog = {};
+  for (const platform of AD_PLATFORMS) {
+    const entry = (parsed as Record<string, unknown>)[platform];
+    if (!entry || typeof entry !== "object") continue;
+    const { kind, at: when, month } = entry as {
+      kind?: unknown;
+      at?: unknown;
+      month?: unknown;
+    };
+    if (!isKind(kind) || typeof when !== "string") continue;
+    const date = new Date(when);
+    if (Number.isNaN(date.getTime())) continue;
+    log[platform] =
+      typeof month === "string" && /^\d{4}-\d{2}$/.test(month)
+        ? { kind, at: date, month }
+        : { kind, at: date };
+  }
+  return log;
+}
+
+/** The stored form of the log — see `PacingAlertLog`. */
+export function writePacingAlertLog(log: PacingAlertLog): string {
+  const out: Record<string, { kind: PacingAlertKind; at: string; month?: string }> = {};
+  for (const platform of AD_PLATFORMS) {
+    const entry = log[platform];
+    if (!entry) continue;
+    out[platform] = entry.month
+      ? { kind: entry.kind, at: entry.at.toISOString(), month: entry.month }
+      : { kind: entry.kind, at: entry.at.toISOString() };
+  }
+  return JSON.stringify(out);
+}
+
+/**
+ * What `decidePacingAlert` compares against, for one platform in the month
+ * being paced. An alert about another month is not a repeat of anything said
+ * about this one, so it reads as nothing said yet.
+ */
+export function lastAlertFor(
+  log: PacingAlertLog,
+  platform: AdPlatform,
+  monthKey?: string,
+): PacingAlertState {
+  const entry = log[platform];
+  if (!entry) return { at: null, status: null };
+  if (monthKey && entry.month && entry.month !== monthKey) return { at: null, status: null };
+  return { at: entry.at, status: entry.kind };
+}
+
+/**
+ * The log once a message about `items` has gone out at `now`.
+ *
+ * Platforms the message did not mention keep their entries: a platform whose
+ * figures could not be read this run must not lose its cooldown because of it.
+ */
+export function recordPacingAlerts(
+  log: PacingAlertLog,
+  items: ReadonlyArray<{ platform: AdPlatform; kind: PacingAlertKind; month?: string }>,
+  now: Date,
+): PacingAlertLog {
+  const next: PacingAlertLog = { ...log };
+  for (const item of items) {
+    next[item.platform] = item.month
+      ? { kind: item.kind, at: now, month: item.month }
+      : { kind: item.kind, at: now };
+  }
+  return next;
+}
+
+/* ------------------------------------------------------------------ *
  * The message
  * ------------------------------------------------------------------ */
 
@@ -178,74 +334,135 @@ function money(n: number | null, currency: string): string {
   }).format(n);
 }
 
+/** One platform with something to say. */
+export interface PacingAlertItem {
+  platform: AdPlatform;
+  kind: PacingAlertKind;
+  pacing: MonthPacing;
+}
+
 export interface PacingAlertContext {
   clientName: string;
-  monthLabel: string;
-  currency: string;
   /** Absolute dashboard URL, or null when no base URL is configured. */
   dashboardUrl: string | null;
 }
 
+/** The verdict, naming the platform — "Underspending on Meta". */
+function verdictFor(item: PacingAlertItem): string {
+  const name = PLATFORM_LABEL[item.platform];
+  if (item.kind === "exhausted") {
+    return `${name} budget spent with ${item.pacing.daysRemaining} days left`;
+  }
+  return `${item.kind === "under" ? "Underspending" : "Overspending"} on ${name}`;
+}
+
 /**
- * The lines of the message, headline first.
+ * The figures for one platform.
  *
- * Every one of them carries a number the reader can act on rather than a
- * verdict they have to go and investigate: what is projected, what was agreed,
- * and — the actionable one — what to spend per day for the rest of the month to
- * land on it.
+ * Every line carries a number the reader can act on rather than a verdict
+ * they have to go and investigate: what is projected, what was agreed, and —
+ * the actionable one — what to spend per day for the rest of the month to
+ * land on it. Each platform in its own currency.
  */
-export function composePacingLines(
-  kind: PacingAlertKind,
-  pacing: MonthPacing,
-  ctx: PacingAlertContext,
-): string[] {
-  const c = ctx.currency;
-  const lines: string[] = [];
+function figuresFor(item: PacingAlertItem): string[] {
+  const { pacing, kind } = item;
+  const c = pacing.currency;
+  const month = monthLabel(pacing.monthKey);
 
   if (kind === "exhausted") {
-    lines.push(`Budget spent with ${pacing.daysRemaining} days left — ${ctx.clientName}`);
-    lines.push(
-      `${money(pacing.spendToDate, c)} of a ${money(pacing.budget, c)} budget for ${ctx.monthLabel}.`,
-    );
-    lines.push("Delivery stops when the account runs dry unless the budget is raised.");
-  } else {
-    const variance = Math.abs(pacing.projectedVariance ?? 0);
-    lines.push(
-      `${kind === "under" ? "Underspending" : "Overspending"} — ${ctx.clientName}`,
-    );
-    lines.push(
-      `${ctx.monthLabel}: ${money(pacing.spendToDate, c)} spent of ${money(pacing.budget, c)}, projected to finish ${money(pacing.projectedSpend, c)} — ${money(variance, c)} ${kind === "under" ? "under" : "over"}.`,
-    );
-    if (pacing.dailyTargetRemaining !== null && pacing.daysRemaining > 0) {
-      lines.push(
-        `${money(pacing.dailyTargetRemaining, c)}/day over the remaining ${pacing.daysRemaining} days lands on budget.`,
-      );
-    }
+    return [
+      `${money(pacing.spendToDate, c)} of a ${money(pacing.budget, c)} budget for ${month}.`,
+      "Delivery stops when the account runs dry unless the budget is raised.",
+    ];
   }
 
-  if (ctx.dashboardUrl) lines.push(ctx.dashboardUrl);
+  const variance = Math.abs(pacing.projectedVariance ?? 0);
+  const lines = [
+    `${month}: ${money(pacing.spendToDate, c)} spent of ${money(pacing.budget, c)}, projected to finish ${money(pacing.projectedSpend, c)} — ${money(variance, c)} ${kind === "under" ? "under" : "over"}.`,
+  ];
+  if (pacing.dailyTargetRemaining !== null && pacing.daysRemaining > 0) {
+    lines.push(
+      `${money(pacing.dailyTargetRemaining, c)}/day over the remaining ${pacing.daysRemaining} days lands on budget.`,
+    );
+  }
   return lines;
+}
+
+function joinNames(names: string[]): string {
+  if (names.length <= 1) return names.join("");
+  return `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+}
+
+export interface PacingMessage {
+  headline: string;
+  /** One per platform. `title` is null when the headline already names it. */
+  sections: Array<{ title: string | null; lines: string[] }>;
+  link: string | null;
+}
+
+/**
+ * One message per client, covering every platform with something new to say.
+ *
+ * Together rather than one message per platform: two budgets adrift on the
+ * same client are one conversation with the client's account manager, and two
+ * pings at once about the same client read as a duplicate.
+ */
+export function composePacingMessage(
+  items: readonly PacingAlertItem[],
+  ctx: PacingAlertContext,
+): PacingMessage {
+  if (items.length === 0) {
+    throw new Error("A pacing message needs at least one platform to report.");
+  }
+  if (items.length === 1) {
+    const [only] = items;
+    return {
+      headline: `${verdictFor(only)} — ${ctx.clientName}`,
+      sections: [{ title: null, lines: figuresFor(only) }],
+      link: ctx.dashboardUrl,
+    };
+  }
+  return {
+    headline: `Budgets off pace on ${joinNames(items.map((i) => PLATFORM_LABEL[i.platform]))} — ${ctx.clientName}`,
+    sections: items.map((i) => ({ title: verdictFor(i), lines: figuresFor(i) })),
+    link: ctx.dashboardUrl,
+  };
+}
+
+/** The message as plain lines, headline first. */
+export function composePacingLines(
+  items: readonly PacingAlertItem[],
+  ctx: PacingAlertContext,
+): string[] {
+  const m = composePacingMessage(items, ctx);
+  return [
+    m.headline,
+    ...m.sections.flatMap((s) => (s.title ? [s.title, ...s.lines] : s.lines)),
+    ...(m.link ? [m.link] : []),
+  ];
 }
 
 /** The same payload shapes the lead alert uses, so one destination serves both. */
 export function composePacingBody(
   target: AlertTarget,
-  kind: PacingAlertKind,
-  pacing: MonthPacing,
+  items: readonly PacingAlertItem[],
   ctx: PacingAlertContext,
 ): Record<string, unknown> {
-  const [headline, ...rest] = composePacingLines(kind, pacing, ctx);
+  const m = composePacingMessage(items, ctx);
+  const bold = (s: string) => (target === "discord" ? `**${s}**` : `*${s}*`);
+  const text = [
+    bold(m.headline),
+    // A blank line before each titled section, so two platforms read as two
+    // blocks rather than one run of figures.
+    ...m.sections.flatMap((s) => (s.title ? ["", bold(s.title), ...s.lines] : s.lines)),
+    ...(m.link ? [m.link] : []),
+  ].join("\n");
 
-  if (target === "discord") {
-    return { content: [`**${headline}**`, ...rest].join("\n") };
-  }
+  if (target === "discord") return { content: text };
   return {
-    text: `${headline}`,
+    text: m.headline,
     blocks: [
-      {
-        type: "section",
-        text: { type: "mrkdwn", text: [`*${headline}*`, ...rest].join("\n") },
-      },
+      { type: "section", text: { type: "mrkdwn", text } },
       { type: "context", elements: [{ type: "mrkdwn", text: ctx.clientName }] },
     ],
   };

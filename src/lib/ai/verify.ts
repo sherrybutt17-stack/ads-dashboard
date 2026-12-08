@@ -96,6 +96,8 @@ export function figureMatches(written: number, actual: number): boolean {
  */
 const DATE_PATTERNS: RegExp[] = [
   /\b\d{4}-\d{2}-\d{2}\b/g,
+  // A calendar month written as a key, "2026-10" — Ask names periods this way.
+  /\b(19|20)\d{2}-(0[1-9]|1[0-2])\b/g,
   // "Aug 10", "Aug 10–12", "10 Aug", "Jul 14 – Aug 12"
   /\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\.?\s*\d{1,2}(\s*[–—-]\s*\d{1,2})?\b/gi,
   /\b\d{1,2}\s*(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\b/gi,
@@ -107,8 +109,31 @@ const DATE_PATTERNS: RegExp[] = [
 /** Markdown list numbering — "1." at the start of a line is not a datum. */
 const LIST_MARKER = /^([ \t]*)\d+[.)](\s)/gm;
 
-function blankNonFigures(text: string): string {
+/**
+ * Exported for Ask, which builds the figures a model may repeat from the text
+ * it was shown: blanking the same spans there as in the answer means a date
+ * copied correctly never raises a flag, and a date's digits never become an
+ * "allowed figure" that lets an invented number through.
+ */
+/*
+ * A range inside one month written day first, the way `rangeLabel` writes it:
+ * "13–19 Dec". Only that exact shape — no spaces, an en dash or hyphen, the
+ * first day before the second — so a figure that merely sits before a dash
+ * and a date ("leads rose to 52 — 3 Dec") is still checked.
+ *
+ * Whole month names, capitalised as `rangeLabel` writes them — not any word
+ * that merely starts like one. "10–15 marketing leads", "2–3 separate
+ * campaigns" and "2–3 may close" are figures, and stay checked. Never after a
+ * decimal point, a clock's colon or a currency sign ("$12–19 Dec").
+ */
+const DAY_RANGE =
+  /(?<![.,:$£€])\b(\d{1,2})[–-](\d{1,2})(?=\s*(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\b)/g;
+
+export function blankNonFigures(text: string): string {
   let out = text.replace(LIST_MARKER, (_m, indent: string, space: string) => `${indent} ${space}`);
+  out = out.replace(DAY_RANGE, (m, a: string, b: string) =>
+    Number(a) < Number(b) && Number(b) <= 31 ? " ".repeat(m.length) : m,
+  );
   for (const re of DATE_PATTERNS) {
     out = out.replace(re, (m) => " ".repeat(m.length));
   }

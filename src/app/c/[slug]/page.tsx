@@ -2,6 +2,7 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { after } from "next/server";
 import { getClientForSession, crmConnected } from "@/lib/clients";
+import { askAllowedForClient } from "@/lib/ai/access";
 import { getSessionUser, canAccessSlug, isAgencyOperator } from "@/lib/auth";
 import { loadDashboard } from "@/lib/metrics/dashboard";
 import { refreshIfStale } from "@/lib/meta/sync";
@@ -518,6 +519,7 @@ export default async function ClientDashboard({
         session={session}
         staff={staff}
         brandingEditable={branding.clientEditable}
+        askHref={staff && askAllowedForClient(client) ? `/c/${slug}/ask` : undefined}
         /*
          * 🔴 The dot fires on the two conditions that mean a pipe is actually
          * down, not merely quiet: the CRM has never delivered a webhook, or the

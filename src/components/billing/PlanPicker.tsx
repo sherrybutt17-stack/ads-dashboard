@@ -5,7 +5,8 @@ import { useRouter } from "next/navigation";
 import { Icon } from "@/components/Icon";
 import { ComingSoon } from "@/components/billing/ComingSoon";
 import {
-  AI_RUNS_LIVE,
+  PLAN_AI_LIVE,
+  aiBullet,
   DEFAULT_PLAN,
   PLAN_COPY,
   TRIAL,
@@ -26,7 +27,7 @@ import { PRODUCT_NAME } from "@/lib/brand";
  *
  * 🔴 No card is typed here. "Start free trial" creates the trial on the server
  * and comes back to Billing; "Continue to payment" asks the server for a
- * Stripe Checkout page and hands the browser to it. Prices and AI runs come
+ * Stripe Checkout page and hands the browser to it. Prices and Scale's answers come
  * from Stripe (`catalog`); only the words come from `PLAN_COPY`.
  *
  * Plain data in, nothing callable (client-boundary); components out only
@@ -215,8 +216,8 @@ export function PlanPicker({
             {formatUsd(est.monthly)}
           </span>
           <span className="text-[13px]" style={{ color: "var(--text-muted)" }}>
-            {`a month · ${est.runs.toLocaleString("en-US")} AI runs`}
-            {!AI_RUNS_LIVE && <ComingSoon />}
+            {est.answers === null ? "a month" : `a month · ${est.answers.toLocaleString("en-US")} answers`}
+            {est.answers !== null && !PLAN_AI_LIVE && <ComingSoon />}
           </span>
         </p>
       </div>
@@ -235,7 +236,9 @@ export function PlanPicker({
               title={`Free for ${TRIAL.days} days`}
               body={
                 `No card needed. Up to ${TRIAL.maxClientAccounts} client accounts` +
-                (AI_RUNS_LIVE ? ` and ${TRIAL.aiRunsPerAccount} AI runs each. ` : ". ") +
+                (PLAN_AI_LIVE && plan.id === "scale"
+                  ? ` and ${TRIAL.askAnswersPerAccount} answers each. `
+                  : ". ") +
                 "Add a card before the trial ends so your dashboards don’t pause."
               }
             />
@@ -289,10 +292,7 @@ export function PlanPicker({
 function PlanTile({ plan, selected, onSelect }: { plan: PlanOffer; selected: boolean; onSelect: () => void }) {
   const copy = PLAN_COPY[plan.id];
   const bullets: PlanBullet[] = [
-    {
-      text: `${plan.aiRunsIncluded.toLocaleString("en-US")} AI runs per client account`,
-      ...(AI_RUNS_LIVE ? {} : { soon: true as const }),
-    },
+    aiBullet(plan),
     ...(copy?.bullets ?? []),
   ];
   /*

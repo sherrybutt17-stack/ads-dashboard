@@ -21,10 +21,11 @@ import type { AdPlatform } from "@/lib/platforms";
  * ── Why it is safe to call this often ─────────────────────────────────
  *
  * Every suppression rule lives in `decidePacingAlert`, which is pure and
- * cooldown-aware: the same verdict is not repeated inside `COOLDOWN_DAYS`, and
- * a reversal is never suppressed. So running this on the same 3-hourly schedule
- * as the reconciles produces at most one message per client per week per
- * direction, not eight a day.
+ * cooldown-aware: the same verdict on the same platform is not repeated inside
+ * `COOLDOWN_DAYS`, and a reversal is never suppressed. So running this on the
+ * same 3-hourly schedule as the reconciles produces at most one message per
+ * platform per week per direction — with every platform due on a run in one
+ * message — not eight a day.
  *
  * The one thing the decision function cannot know is what time it is where the
  * client is — hence the working-hours gate below.
@@ -63,9 +64,11 @@ export async function GET(req: NextRequest) {
 
   const results: Array<{
     slug: string;
-    platform?: AdPlatform;
     status: "sent" | "skipped" | "deferred" | "failed";
-    kind?: string;
+    /** What the message said, per platform. */
+    alerts?: Array<{ platform: AdPlatform; kind: string }>;
+    /** Platforms whose figures could not be read on this run. */
+    failedPlatforms?: AdPlatform[];
     reason?: string;
   }> = [];
 
@@ -99,38 +102,35 @@ export async function GET(req: NextRequest) {
     }
 
     /*
-     * Alerts are per client, not per client per platform: one channel, one
-     * cooldown, one `last_pacing_alert_status`. So platforms are tried in order
-     * and the first with something to say wins — a client whose Meta and Google
-     * budgets are both adrift gets one message now and the other next week,
-     * rather than two at once about the same account.
+     * Every platform is checked, each against what was last said about that
+     * same platform, and whatever is due goes out as one message — see
+     * `alertPacing`. One shared verdict for the whole client, with the first
+     * platform to speak winning, made two budgets drifting in opposite
+     * directions take turns on every run.
      */
-    let spoke = false;
-    for (const platform of connected) {
-      const outcome = await alertPacing(client, platform, now);
-      if (outcome.sent) {
-        results.push({ slug: client.slug, platform, status: "sent", kind: outcome.kind });
-        spoke = true;
-        break;
-      }
+    const outcome = await alertPacing(client, connected, now);
+    const failedPlatforms = outcome.notes
+      .filter((n) => n.reason === "failed")
+      .map((n) => n.platform);
+    const extra = failedPlatforms.length > 0 ? { failedPlatforms } : {};
+
+    if (outcome.sent) {
+      results.push({ slug: client.slug, status: "sent", alerts: outcome.items, ...extra });
+    } else if (outcome.reason === "failed" || outcome.reason === "bad_destination") {
       /*
        * A rejected destination is reported rather than swallowed: a webhook
        * revoked in Slack is exactly the silent failure this product exists to
        * surface, and it looks identical to "nothing to say" unless it is named.
        */
-      if (outcome.reason === "failed" || outcome.reason === "bad_destination") {
-        results.push({
-          slug: client.slug,
-          platform,
-          status: "failed",
-          reason: outcome.reason,
-        });
-        spoke = true;
-        break;
-      }
-    }
-    if (!spoke) {
-      results.push({ slug: client.slug, status: "skipped", reason: "nothing_to_say" });
+      results.push({
+        slug: client.slug,
+        status: "failed",
+        reason: outcome.reason,
+        ...(outcome.items ? { alerts: outcome.items } : {}),
+        ...extra,
+      });
+    } else {
+      results.push({ slug: client.slug, status: "skipped", reason: outcome.reason, ...extra });
     }
   }
 

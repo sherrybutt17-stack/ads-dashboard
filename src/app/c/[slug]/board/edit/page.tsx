@@ -1,6 +1,7 @@
 import { notFound, redirect } from "next/navigation";
 import type { CSSProperties } from "react";
 import { getClientForSession } from "@/lib/clients";
+import { askAllowedForClient } from "@/lib/ai/access";
 import { getSessionUser, canAccessSlug, isAgencyOperator } from "@/lib/auth";
 import { rangeLabel } from "@/lib/dates";
 import {
@@ -100,6 +101,7 @@ export default async function EditBoardPage({
         boardHref={viewHref}
         reportHref={`/c/${slug}/report?${carried}`}
         presentHref={`/c/${slug}/present?${carried}`}
+        askHref={staff && askAllowedForClient(client) ? `/c/${slug}/ask` : undefined}
       />
 
       <div className="app-frame flex min-w-0 flex-1 flex-col">

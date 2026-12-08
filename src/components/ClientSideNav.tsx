@@ -39,6 +39,7 @@ export async function ClientSideNav({
   warnConnections = false,
   boardHref = `/c/${slug}/board`,
   presentHref = `/c/${slug}/present`,
+  askHref,
 }: {
   slug: string;
   brandName: string;
@@ -49,12 +50,22 @@ export async function ClientSideNav({
   boardHref?: string;
   reportHref?: string;
   presentHref?: string;
+  /**
+   * "Ask about [client]", when this page may offer it — set by the page from
+   * `askAllowedForClient` and its own `staff`, never inferred here: this
+   * component knows neither the client's agency nor whether the operator is
+   * previewing as the client. Absent means hidden.
+   */
+  askHref?: string;
 }) {
   const clientItems: NavItem[] = [
     { href: `/c/${slug}`, exact: true, label: "Overview" },
     // Prefix-matched, so the editor at /board/edit keeps it lit.
     { href: boardHref, match: `/c/${slug}/board`, label: "Board" },
     { href: presentHref, match: `/c/${slug}/present`, label: "Present" },
+    ...(staff && askHref
+      ? ([{ href: askHref, match: `/c/${slug}/ask`, label: "Ask" }] as NavItem[])
+      : []),
     ...(staff
       ? ([{ href: `/c/${slug}/setup`, label: "Connections", warn: warnConnections }] as NavItem[])
       : []),
