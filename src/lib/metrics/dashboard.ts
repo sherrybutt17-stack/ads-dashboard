@@ -1,5 +1,6 @@
 import type { Client } from "@/db/schema";
-import { FUNNEL_PATH } from "@/db/schema";
+import { FUNNEL_PATH, type CanonicalStage } from "@/db/schema";
+import { crmConnected } from "@/lib/crm-connected";
 import {
   eachDateKey,
   previousWindow,
@@ -74,6 +75,7 @@ import {
   getAdsetBreakdown,
   getLearningCampaigns,
   getStageLag,
+  getSyncCoverage,
   getMappedStages,
   getCreativePerformance,
   getCreativeLeadReconciliation,
@@ -160,8 +162,24 @@ export interface DashboardData {
      * means tracked, as for every pipeline client.
      */
     revenueTracked?: boolean;
+    /**
+     * False when no CRM is wired up at all (`crmConnected`): every lead,
+     * appointment and sale is then UNKNOWN, not zero. Absent means connected.
+     */
+    crmConnected?: boolean;
   };
   range: { startKey: string; endKey: string; label: string };
+  /**
+   * The first day of the range whose ad data isn't whole yet: no full sync has
+   * read it since it ended. Usually yesterday, for a US client before the
+   * morning's sync. Null when every finished day is in, or it can't be told.
+   */
+  incompleteFrom?: string | null;
+  /**
+   * The canonical stages something in the CRM is mapped to. A stage left out is
+   * NOT TRACKED — its count is unknown, not zero. Absent means all are.
+   */
+  mappedStages?: readonly CanonicalStage[];
   /** Headline period + its immediately preceding period, for deltas. */
   current: PeriodMetrics;
   previous: PeriodMetrics;
@@ -491,6 +509,7 @@ export async function loadDashboard(
     provisional,
     annotations,
     adDataDays,
+    syncCoverage,
     funnelByCampaign,
     learningCampaigns,
     stageLag,
@@ -548,6 +567,12 @@ export async function loadDashboard(
     // Over the SAME extended window the series covers, so a gap that began
     // before the range is still known to have begun.
     getAdDataDays(client.id, anomalyRange, platform),
+    // Which of those days a full sync read once they were over. Without it an
+    // unread day is merely doubtful, so a failure here costs only certainty.
+    getSyncCoverage(client.id, anomalyRange, tz, platform).catch((err) => {
+      console.error("[dashboard] sync coverage unavailable:", err);
+      return null;
+    }),
     // Per-campaign funnel counts for keep/kill — one grouped query, so the
     // engine can judge on appointments rather than on leads (§6.6).
     getFunnelByCampaign(client.id, range, filter, platform),
@@ -740,6 +765,7 @@ export async function loadDashboard(
   // every table row kept its value — a discrepancy nobody would trace back here.
   current.derived = derive(current.funnel, current.ads, current.revenue);
 
+  const resultsComparable = !results.notCollected && !results.previousNotCollected;
   const deltas: Record<string, number | null> = {
     spend: pctChange(current.ads.spend, previous.ads.spend),
     linkClicks: pctChange(current.ads.linkClicks, previous.ads.linkClicks),
@@ -750,6 +776,7 @@ export async function loadDashboard(
       previous.funnel.appointment_booked,
     ),
     showed: pctChange(current.funnel.showed, previous.funnel.showed),
+    no_show: pctChange(current.funnel.no_show, previous.funnel.no_show),
     closed_won: pctChange(current.funnel.closed_won, previous.funnel.closed_won),
     cpLead: pctChange(current.derived.cpLead, previous.derived.cpLead),
     cpAppt: pctChange(current.derived.cpAppt, previous.derived.cpAppt),
@@ -766,8 +793,11 @@ export async function loadDashboard(
       previous.revenue?.revenue ?? null,
     ),
     roas: pctChange(current.derived.roas, previous.derived.roas),
-    results: pctChange(results.count, results.previousCount),
-    cpResult: pctChange(results.costPer, results.previousCostPer),
+    // Only between two periods whose results were both collected in full.
+    results: resultsComparable ? pctChange(results.count, results.previousCount) : null,
+    cpResult: resultsComparable ? pctChange(results.costPer, results.previousCostPer) : null,
+    // Meta's own count of every lead type — always 0 for Google and TikTok.
+    fbLeads: pctChange(current.ads.fbLeads, previous.ads.fbLeads),
   };
 
   // Same guard as the headline cost per lead (see `derive`): when the funnel's
@@ -1083,8 +1113,17 @@ export async function loadDashboard(
     // California must not treat the Sydney client's tomorrow as finished.
     todayKey: todayKey(tz),
     adDataDays,
+    coverage: syncCoverage,
     currency,
   });
+
+  const firstUnread = syncCoverage ? shiftDateKey(syncCoverage.through, 1) : null;
+  const incompleteFrom =
+    firstUnread && firstUnread <= range.endKey && firstUnread < todayKey(tz)
+      ? firstUnread > range.startKey
+        ? firstUnread
+        : range.startKey
+      : null;
 
   return {
     platform,
@@ -1097,17 +1136,20 @@ export async function loadDashboard(
       lastSyncedAt: adSyncedAt?.toISOString() ?? null,
       firstWebhookAt: client.firstWebhookAt?.toISOString() ?? null,
       revenueTracked: client.crmMappingMode !== "tags",
+      crmConnected: crmConnected(client),
     },
     range: {
       startKey: range.startKey,
       endKey: range.endKey,
       label: `${dayLabel(range.startKey)} – ${dayLabel(range.endKey)}`,
     },
+    incompleteFrom,
+    mappedStages: [...mappedStages],
     current,
     previous,
     results,
     deltas,
-    funnel: buildFunnelSteps(current.funnel, FUNNEL_PATH),
+    funnel: buildFunnelSteps(current.funnel, FUNNEL_PATH, mappedStages),
     daily: dailyRaw,
     campaigns,
     campaignStages,

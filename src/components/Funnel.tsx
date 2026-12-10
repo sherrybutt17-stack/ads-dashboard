@@ -85,6 +85,8 @@ export function Funnel({
         <div className="mt-4 flex flex-col">
           {steps.map((step, i) => {
             const pctOfTop = scale > 0 ? step.count / scale : 0;
+            const untracked = step.tracked === false;
+            const next = steps[i + 1];
             return (
               <div key={step.stage}>
                 <div
@@ -117,16 +119,26 @@ export function Funnel({
                   </div>
 
                   {/* Value in its own column — never spills past the card. */}
-                  <span
-                    className="tnum shrink-0 pl-1 text-right text-[13px] font-semibold whitespace-nowrap"
-                    style={{ color: "var(--text-primary)" }}
-                  >
-                    {formatNumber(step.count)}
-                  </span>
+                  {untracked ? (
+                    <span
+                      className="shrink-0 pl-1 text-right text-xs whitespace-nowrap"
+                      style={{ color: "var(--text-muted)" }}
+                      title="No GoHighLevel stage is mapped to this one, so nobody in it is counted. Map it under Map pipeline stages."
+                    >
+                      not tracked
+                    </span>
+                  ) : (
+                    <span
+                      className="tnum shrink-0 pl-1 text-right text-[13px] font-semibold whitespace-nowrap"
+                      style={{ color: "var(--text-primary)" }}
+                    >
+                      {formatNumber(step.count)}
+                    </span>
+                  )}
                 </div>
 
-                {/* Drop-off between this stage and the next. */}
-                {i < steps.length - 1 && (
+                {/* Drop-off between this stage and the next — unknown where either isn't tracked. */}
+                {next && !untracked && next.tracked !== false && (
                   <div
                     className="grid gap-3"
                     style={{ gridTemplateColumns: "minmax(96px, 150px) 1fr" }}
@@ -155,7 +167,14 @@ export function Funnel({
                         the window but appointments booked — a slow pipeline
                         paying off — every one of them "entered here directly".
                       */}
-                      {(steps[i + 1].conversionFromPrevious ?? 0) > 1 ||
+                      {/*
+                        Fewer here than in a later stage: some went straight
+                        past it — a calendar booking never enters Contacted —
+                        so the fall from the stage before is not people lost.
+                      */}
+                      {steps[i + 1].skippedPast ? (
+                        <span>some went straight to a later stage</span>
+                      ) : (steps[i + 1].conversionFromPrevious ?? 0) > 1 ||
                       (steps[i].count === 0 && steps[i + 1].count > 0) ? (
                         <span className="tnum">
                           +{formatNumber(steps[i + 1].count - steps[i].count)}{" "}

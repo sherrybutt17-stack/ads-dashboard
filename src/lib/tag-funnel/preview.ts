@@ -2,6 +2,7 @@ import { sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
 import type { Client } from "@/db/schema";
 import type { DateWindow } from "@/lib/dates";
+import { PIPELINE_OPPORTUNITIES, PIPELINE_TRANSITIONS, leadLedger } from "@/lib/metrics/ledger";
 import { paidLeadPredicate, type PaidLeadFilter } from "@/lib/metrics/queries";
 import { FROM_AD, ensureTagHistory } from "./index";
 import { normalizeTag } from "./project";
@@ -48,19 +49,30 @@ export async function previewLeadCounts(
   const paid = paidLeadPredicate(filter);
   const tags = [...new Set(proposal.tags.map(normalizeTag).filter(Boolean))];
 
+  // Pipeline counts include ad leads whose card skipped New lead, as the Leads
+  // tile's do; a tag lead's own funnel always starts at New lead.
   const ledgerLeads = async (tagRows: boolean) =>
     Number(
       rows<{ n: number }>(
         await db.execute<{ n: number }>(sql`
           SELECT COUNT(DISTINCT st.opportunity_id)::int AS n
-          FROM stage_transitions st
+          FROM ${
+            tagRows
+              ? sql`(
+                  SELECT ftg.* FROM stage_transitions ftg
+                  WHERE ftg.source::text = 'tag'
+                    -- In a shared sub-account, only the people the split gives this client.
+                    AND NOT EXISTS (
+                      SELECT 1 FROM opportunities fsx WHERE fsx.id = ftg.opportunity_id AND fsx.share_counted = false
+                    )
+                )`
+              : leadLedger(client.id, window, paid, {
+                  opportunities: PIPELINE_OPPORTUNITIES,
+                  transitions: PIPELINE_TRANSITIONS,
+                })
+          } st
           ${paid ? sql`JOIN contacts c ON c.id = st.contact_id` : sql``}
           WHERE st.client_id = ${client.id}
-            AND ${tagRows ? sql`st.source::text = 'tag'` : sql`st.source::text <> 'tag'`}
-            -- In a shared sub-account, only the people the split gives this client.
-            AND NOT EXISTS (
-              SELECT 1 FROM opportunities fsx WHERE fsx.id = st.opportunity_id AND fsx.share_counted = false
-            )
             AND st.to_canonical::text = 'new_lead'
             AND st.changed_at >= ${window.startUtc}
             AND st.changed_at < ${window.endUtc}

@@ -1,10 +1,12 @@
 import { describe, it, expect } from "vitest";
 import { buildBrief, renderBrief } from "./brief";
 import { verifyFigures } from "./verify";
-import { EMPTY_FUNNEL, EMPTY_ADS, derive } from "@/lib/metrics/compute";
+import { EMPTY_FUNNEL, EMPTY_ADS, buildFunnelSteps, derive } from "@/lib/metrics/compute";
+import { EMPTY_RESULTS_SUMMARY } from "@/lib/metrics/results";
 import type { DashboardData } from "@/lib/metrics/dashboard";
 import type { RevenueTotals } from "@/lib/metrics/compute";
 import { AD_PLATFORMS } from "@/lib/platforms";
+import { FUNNEL_PATH } from "@/lib/stages";
 
 /**
  * What the model is told, and — more importantly — what it is told it may not
@@ -332,5 +334,184 @@ describe("🔴 every platform is briefed as itself", () => {
     expect(counted("attributed", 14, 702)).not.toMatch(/not attributed to advertising/);
     // Every lead in the CRM is TikTok's: nothing to qualify.
     expect(counted("all", 46, 46)).not.toMatch(/total leads in the CRM/);
+  });
+});
+
+describe("what the CRM and the platform each count", () => {
+  const results = (over: Partial<DashboardData["results"]> = {}) =>
+    ({ ...EMPTY_RESULTS_SUMMARY, type: { key: "lead", label: "Leads", family: "lead", decimals: 0 }, ...over }) as DashboardData["results"];
+
+  it("🔴 gives the platform's own count beside the CRM's, never instead of it", () => {
+    const b = buildBrief(makeData({ results: results({ count: 15, costPer: 110.33 }) }), []);
+    const text = renderBrief(b);
+    expect(text).toContain("Leads, as Facebook / Meta counts them: 15");
+    expect(text).toContain("Cost per result, as Facebook / Meta counts them: $110.33");
+    expect(text).toContain("  - Leads: 46");
+    expect(b.allowed.some((f) => f.value === 15 && f.kind === "count")).toBe(true);
+  });
+
+  it("gives Meta's count of every lead type where the results say less", () => {
+    const data = makeData({ results: results({ count: 12, type: { key: "offsite_conversion.fb_pixel_lead", label: "Website leads", family: "lead", decimals: 0 } as never }) });
+    data.current = { ...data.current, ads: { ...data.current.ads, fbLeads: 15 } };
+    const text = renderBrief(buildBrief(data, []));
+    expect(text).toContain("Website leads, as Facebook / Meta counts them: 12");
+    expect(text).toContain("Leads of every kind, as Facebook / Meta counts them: 15");
+    // Once, when both say the same thing.
+    const same = makeData({ results: results({ count: 15 }) });
+    same.current = { ...same.current, ads: { ...same.current.ads, fbLeads: 15 } };
+    expect(renderBrief(buildBrief(same, []))).not.toContain("Leads of every kind");
+  });
+
+  it("keeps Google's fractional conversions", () => {
+    const data = makeData({
+      platform: "google",
+      results: results({ type: { key: "google:conversions", label: "Conversions", family: "conversion", decimals: 2 } as never, count: 3.5, costPer: 59 }),
+    });
+    expect(renderBrief(buildBrief(data, []))).toContain("Conversions, as Google Ads counts them: 3.5");
+  });
+
+  it("🔴 without a CRM, says its counts are unknown — never zero, never broken tracking", () => {
+    /*
+     * TikTok counted 224 leads for a client with no GoHighLevel; Ask said 0
+     * leads and blamed the attribution (10 Dec 2026).
+     */
+    const data = makeData({
+      platform: "tiktok",
+      attributionGap: true,
+      results: results({ count: 224, costPer: 19.73 }),
+      client: { ...makeData().client, crmConnected: false },
+    });
+    data.current = { ...data.current, funnel: { ...EMPTY_FUNNEL } };
+    const b = buildBrief(data, []);
+    const text = renderBrief(b);
+    expect(text).toContain("Leads, as TikTok Ads counts them: 224");
+    expect(text).not.toMatch(/  - Leads: /);
+    expect(text).not.toMatch(/Booking rate|Show rate|Close rate|Revenue: |FUNNEL/);
+    expect(text).not.toMatch(/per lead,? 0 leads|, 0 leads/);
+    const said = b.caveats.join(" ");
+    expect(said).toContain("No CRM (GoHighLevel) is connected");
+    expect(said).toContain("TikTok's own");
+    expect(said).not.toMatch(/attribution is missing|NOT ONE lead|closed-won|paid leads out of/);
+    // "0 leads" from the CRM is not a figure anyone may quote.
+    expect(b.allowed.some((f) => f.label === "total leads in the CRM")).toBe(false);
+  });
+
+  it("🔴 when the CRM holds none of the ads' leads, quotes the platform's count", () => {
+    const data = makeData({ attributionGap: true, results: results({ count: 3 }) });
+    const said = buildBrief(data, []).caveats.join(" ");
+    expect(said).toContain("NOT ONE lead from these ads reached the CRM");
+    expect(said).toContain("although Meta itself counted 3 leads");
+  });
+});
+
+describe("stages nothing records", () => {
+  /** A calendar funnel: no stage mapped to Showed, 7 no-shows recorded. */
+  const calendar = () => {
+    const data = makeData({ mappedStages: ["new_lead", "contacted", "appointment_booked", "no_show", "closed_won", "lost"] });
+    data.current = {
+      ...data.current,
+      funnel: { ...data.current.funnel, new_lead: 18, contacted: 0, appointment_booked: 16, showed: 0, no_show: 7, closed_won: 0 },
+    };
+    data.current.derived = derive(data.current.funnel, data.current.ads, data.current.revenue);
+    data.funnel = buildFunnelSteps(data.current.funnel, FUNNEL_PATH);
+    return data;
+  };
+
+  it("🔴 says shows aren't tracked, never a 0% show rate, and gives the no-shows", () => {
+    const b = buildBrief(calendar(), []);
+    const text = renderBrief(b);
+    expect(text).toContain("Shows: – (not tracked: no CRM stage is mapped to Showed)");
+    expect(text).toContain("Show rate (shows ÷ appointments): – (shows not tracked)");
+    expect(text).toContain("No-shows: 7");
+    expect(text).toContain("No-show rate (no-shows ÷ appointments): 43.8%");
+    expect(text).toContain("Showed up: not tracked");
+    expect(text).not.toContain("0.0%");
+    expect(b.caveats.join(" ")).toMatch(/Attendance is NOT TRACKED .* never say nobody showed up/);
+    expect(b.allowed.some((f) => f.kind === "percent" && f.value === 0)).toBe(false);
+  });
+
+  it("🔴 doesn't call a skipped stage a drop-off", () => {
+    // Booked straight from the calendar, so nobody entered Contacted.
+    const text = renderBrief(buildBrief(calendar(), []));
+    expect(text).toContain("Contacted: 0 — nobody entered it in this period, though people reached later stages");
+    expect(text).not.toContain("0% of the previous stage");
+
+    // Five marked contacted, the rest booked straight from the calendar.
+    const some = calendar();
+    some.current = { ...some.current, funnel: { ...some.current.funnel, contacted: 5 } };
+    some.funnel = buildFunnelSteps(some.current.funnel, FUNNEL_PATH);
+    const t2 = renderBrief(buildBrief(some, []));
+    expect(t2).toContain("Contacted: 5 — some people went straight past this stage");
+    expect(t2).not.toMatch(/Contacted: 5 — \d+% of the previous stage/);
+  });
+
+  it("keeps a genuine 0% show rate where shows are recorded", () => {
+    const data = calendar();
+    data.mappedStages = [...data.mappedStages!, "showed"];
+    expect(renderBrief(buildBrief(data, []))).toContain("Show rate (shows ÷ appointments): 0.0%");
+  });
+
+  it("says why cost per lead is blank", () => {
+    const data = makeData();
+    data.current = { ...data.current, funnel: { ...data.current.funnel, new_lead: 11, appointment_booked: 16 } };
+    data.current.derived = derive(data.current.funnel, data.current.ads, data.current.revenue);
+    const text = renderBrief(buildBrief(data, []));
+    expect(text).toContain("Cost per lead: – (not shown: more appointments than leads were recorded)");
+    expect(text).toContain("Booking rate (appointments ÷ leads): – (not shown: more appointments than leads were recorded)");
+  });
+});
+
+describe("a last day still loading", () => {
+  it("🔴 is labelled incomplete, never a drop", () => {
+    const b = buildBrief(makeData({ incompleteFrom: "2026-11-30", range: { startKey: "2026-11-01", endKey: "2026-11-30", label: "Nov 1 – Nov 30" } }), []);
+    expect(b.caveats.join(" ")).toMatch(/figures from Nov 30 on are not complete yet.*never call Nov 30 a drop/);
+  });
+});
+
+describe("a CRM that counts nothing yet", () => {
+  it("🔴 connected with no stage mapped: unknown, never zero", () => {
+    /*
+     * A Google client whose GoHighLevel is installed but unmapped: the brief
+     * printed "Appointments: 0" and "Revenue: $0.00" (10 Dec 2026).
+     */
+    const data = makeData({
+      platform: "google",
+      mappedStages: [],
+      attributionGap: true,
+      results: { ...EMPTY_RESULTS_SUMMARY, type: { key: "google:conversions", label: "Conversions", family: "conversion", decimals: 2 } as never, count: 3, costPer: 68.83 },
+    });
+    data.current = { ...data.current, funnel: { ...EMPTY_FUNNEL } };
+    const b = buildBrief(data, []);
+    const text = renderBrief(b);
+    expect(text).toContain("the CRM is connected but no pipeline stage is mapped yet, so these are not known");
+    expect(text).not.toMatch(/Appointments: 0|Revenue: \$0|Closed deals: 0|  - Leads: 0/);
+    expect(b.caveats.join(" ")).toMatch(/none of its pipeline stages is mapped.*Google's own/);
+    expect(b.caveats.join(" ")).not.toMatch(/NOT ONE lead|genuinely zero/);
+  });
+
+  it("names appointments and deals nothing records", () => {
+    const data = makeData({ mappedStages: ["new_lead", "contacted"] });
+    data.current = { ...data.current, funnel: { ...data.current.funnel, appointment_booked: 0, closed_won: 0 } };
+    const b = buildBrief(data, []);
+    const text = renderBrief(b);
+    expect(text).toContain("Appointments: – (not tracked: no CRM stage is mapped to Appointment booked)");
+    expect(text).toContain("Closed deals: – (not tracked: no CRM stage is mapped to Closed won)");
+    expect(text).toContain("Revenue: – (not tracked: no CRM stage is mapped to Closed won)");
+    expect(text).toContain("Booking rate (appointments ÷ leads): – (not tracked)");
+    expect(b.caveats.join(" ")).toMatch(/NOT TRACKED .*appointments and the booking rate; and closed deals, revenue/);
+  });
+});
+
+describe("results collected for part of a period", () => {
+  it("🔴 says the count is low, and gives Meta's count of every lead beside it", () => {
+    const data = makeData({
+      results: { ...EMPTY_RESULTS_SUMMARY, type: { key: "lead", label: "Website leads", family: "lead", decimals: 0 } as never, count: 9, notCollected: true },
+    });
+    data.current = { ...data.current, ads: { ...data.current.ads, fbLeads: 9 } };
+    const b = buildBrief(data, []);
+    const text = renderBrief(b);
+    expect(text).toContain("Website leads, as Facebook / Meta counts them: 9");
+    expect(text).toContain("Leads of every kind, as Facebook / Meta counts them: 9");
+    expect(b.caveats.join(" ")).toMatch(/results were only recorded for part of this period/);
   });
 });

@@ -197,9 +197,9 @@ function stageRate(numerator: number, denominator: number): number | null {
  * MIDDLE (`showed`) and keeps its wins. Nulling all four rates whenever either
  * happens would hide three working numbers to report one broken one.
  *
- * Each test is "does a later stage outnumber an earlier one", which needs no
- * configuration to evaluate and no threshold to tune: it is the funnel
- * contradicting itself, read off the same counts the table renders.
+ * Each test is "does a later stage outnumber an earlier one", read off the
+ * same counts the table renders: the funnel contradicting itself. Leads get a
+ * little room first (`LEAD_SLACK`), because a small excess is no contradiction.
  *
  * Exported because the UI has to explain the blank. A dash the reader cannot
  * account for is its own kind of broken — worse than a wrong number, because
@@ -213,9 +213,34 @@ export interface FunnelCoherence {
   showsRecorded: boolean;
 }
 
+/**
+ * How far appointments may outrun leads before the lead count is disbelieved.
+ *
+ * Some excess is ordinary: a lead from last month books this month, or one
+ * person books twice — one lead, two appointments. Blanking cost per lead for
+ * that hid a correct number from exactly the clients whose ads fill a calendar.
+ * What the guard exists for is a missing top, where leads enter below New lead
+ * unrecognised and appointments run to a multiple of them: 3 against 25. A
+ * fifth over, and never fewer than 2, is as far as timing plausibly stretches
+ * one period. The booking rate itself still blanks above 100% (`stageRate`).
+ */
+export const LEAD_SLACK = { share: 0.2, atLeast: 2 } as const;
+
+function leadsBelieved(f: FunnelCounts): boolean {
+  if (f.new_lead === 0) return f.appointment_booked === 0;
+  return f.appointment_booked <= f.new_lead + Math.max(LEAD_SLACK.atLeast, f.new_lead * LEAD_SLACK.share);
+}
+
+/** The line under an Appointments figure: the booking rate, or why there isn't one. */
+export function bookingNote(funnel: FunnelCounts, bookPct: number | null): string {
+  if (!funnelCoherence(funnel).leadsRecorded) return "more appts than leads recorded";
+  if (funnel.appointment_booked > funnel.new_lead) return "more than this period's new leads";
+  return `${formatPercent(bookPct, 1)} of leads`;
+}
+
 export function funnelCoherence(funnel: FunnelCounts): FunnelCoherence {
   return {
-    leadsRecorded: funnel.appointment_booked <= funnel.new_lead,
+    leadsRecorded: leadsBelieved(funnel),
     /*
      * Against wins only, deliberately. A no-show is a SIBLING of a show, not a
      * later stage, so `no_show > showed` is an ordinary bad month and must not
@@ -579,23 +604,55 @@ export interface FunnelStep {
   conversionFromPrevious: number | null;
   /** People lost between the previous stage and this one. */
   droppedFromPrevious: number | null;
+  /**
+   * False when nothing in the CRM is mapped to the stage: its count is unknown,
+   * not zero, and so is any rate into or out of it. Absent means tracked.
+   */
+  tracked?: false;
+  /**
+   * True when a later stage holds more people than this one: some went
+   * straight past it, so the fall from the stage before is not a drop-off.
+   * A lead booked from a calendar never enters Contacted; "16 leads, 31%
+   * continue, 11 lost" was 11 bookings. Absent means nobody is known to have.
+   */
+  skippedPast?: true;
 }
 
+/**
+ * `mapped` is the stages the CRM is mapped to (`getMappedStages`), when known:
+ * an unmapped one nobody was recorded in is marked untracked rather than read
+ * as nobody reaching it — "16 lost" at a Showed stage that nothing records.
+ * People recorded before a stage was unmapped still count there. New lead
+ * always counts: ad leads whose card skips it are counted there
+ * (`leadArrivals`).
+ */
 export function buildFunnelSteps(
   funnel: FunnelCounts,
   path: CanonicalStage[],
+  mapped?: ReadonlySet<CanonicalStage>,
 ): FunnelStep[] {
+  const tracked = (s: CanonicalStage) =>
+    !mapped || s === "new_lead" || mapped.has(s) || (funnel[s as keyof FunnelCounts] ?? 0) > 0;
   return path.map((stage, i) => {
     const count = funnel[stage as keyof FunnelCounts] ?? 0;
-    if (i === 0) {
+    const prev = i > 0 ? path[i - 1] : null;
+    const known = tracked(stage);
+    if (prev === null || !known || !tracked(prev)) {
       return {
         stage,
         count,
         conversionFromPrevious: null,
         droppedFromPrevious: null,
+        ...(known ? {} : { tracked: false as const }),
       };
     }
-    const prevCount = funnel[path[i - 1] as keyof FunnelCounts] ?? 0;
+    const prevCount = funnel[prev as keyof FunnelCounts] ?? 0;
+    const passed = path
+      .slice(i + 1)
+      .some((later) => tracked(later) && (funnel[later as keyof FunnelCounts] ?? 0) > count);
+    if (passed && count < prevCount) {
+      return { stage, count, conversionFromPrevious: null, droppedFromPrevious: null, skippedPast: true as const };
+    }
     return {
       stage,
       count,

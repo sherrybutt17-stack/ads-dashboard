@@ -60,6 +60,8 @@ export interface BookPacingInput {
   spendThroughYesterday: number;
   daysInMonth: number;
   dayOfMonth: number;
+  /** Fewer than the days before today while yesterday is loading — see `PacingInput`. */
+  completeDays?: number;
   /**
    * Whether the spend above can be read as the money actually spent.
    *
@@ -173,6 +175,7 @@ export function buildBookPacing(
       spendThroughYesterday: input.spendThroughYesterday,
       daysInMonth: input.daysInMonth,
       dayOfMonth: input.dayOfMonth,
+      completeDays: input.completeDays,
     });
 
     rows.push({

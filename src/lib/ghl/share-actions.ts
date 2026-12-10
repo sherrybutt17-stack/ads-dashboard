@@ -5,7 +5,7 @@ import { record } from "@/lib/audit";
 import { alertNewLead } from "@/lib/alerts/send";
 import type { DateWindow } from "@/lib/dates";
 import { trailingWindowInclusive } from "@/lib/dates";
-import { FUNNEL_TRANSITIONS } from "@/lib/metrics/ledger";
+import { leadLedger } from "@/lib/metrics/ledger";
 import { paidLeadPredicate } from "@/lib/metrics/queries";
 import { clientTags, lockClient, seedTagHistory } from "@/lib/tag-funnel";
 import { reclassifyTransitions } from "./backfill";
@@ -95,8 +95,9 @@ export const PREVIEW_DAYS = 30;
 /**
  * A client's paid new leads in a window, the way the Leads tile counts them:
  * distinct opportunities entering New lead through the client's own funnel
- * (its mode, its share flags), under its own paid-lead rule. Runs on `exec`,
- * so inside a preview transaction it sees the proposed flags.
+ * (its mode, its share flags), plus ad leads whose card skipped it, under its
+ * own paid-lead rule. Runs on `exec`, so inside a preview transaction it sees
+ * the proposed flags.
  */
 async function paidNewLeads(
   exec: Exec,
@@ -107,7 +108,7 @@ async function paidNewLeads(
   const [r] = rows<{ n: number }>(
     await exec.execute(sql`
       SELECT COUNT(DISTINCT st.opportunity_id)::int AS n
-        FROM ${FUNNEL_TRANSITIONS} st
+        FROM ${leadLedger(client.id, window, paid)} st
         ${paid ? sql`JOIN contacts c ON c.id = st.contact_id` : sql``}
        WHERE st.client_id = ${client.id}
          AND st.to_canonical::text = 'new_lead'
@@ -129,7 +130,7 @@ async function paidNewLeadContacts(
   return rows<{ gid: string; meta: string | null; google: string | null }>(
     await exec.execute(sql`
       SELECT DISTINCT c.ghl_contact_id AS gid, c.meta_campaign_id AS meta, c.google_campaign_id AS google
-        FROM ${FUNNEL_TRANSITIONS} st
+        FROM ${leadLedger(client.id, window, paid)} st
         JOIN contacts c ON c.id = st.contact_id
        WHERE st.client_id = ${client.id}
          AND st.to_canonical::text = 'new_lead'

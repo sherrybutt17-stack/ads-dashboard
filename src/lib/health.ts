@@ -1,6 +1,6 @@
 import type { AdPlatform } from "@/lib/metrics/queries";
-import { getFunnelCounts } from "@/lib/metrics/queries";
-import { and, desc, eq, gte, inArray, sql } from "drizzle-orm";
+import { getFunnelCounts, paidLeadPredicate } from "@/lib/metrics/queries";
+import { and, desc, eq, gte, inArray, sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
 import {
   fbDailyMetrics,
@@ -35,11 +35,11 @@ import {
   type RedactedFailure,
 } from "@/lib/health-errors";
 import { trailingWindowInclusive } from "@/lib/dates";
-import { formatCurrency } from "@/lib/metrics/compute";
+import { formatCurrency, funnelCoherence } from "@/lib/metrics/compute";
 // Shared with the dashboard's own pipe status, so the checklist and the panels
 // can never disagree about whether a client is behind.
 import { getAdPipeStatus, FULL_SYNC_KINDS } from "@/lib/metrics/pipe-status";
-import { FUNNEL_CONTACTS, FUNNEL_TRANSITIONS } from "@/lib/metrics/ledger";
+import { FROM_AD, FUNNEL_CONTACTS, FUNNEL_TRANSITIONS, leadLedger } from "@/lib/metrics/ledger";
 import { loadShareForClient, shareClients, type Share } from "@/lib/ghl/share";
 
 function resultRows<T>(result: unknown): T[] {
@@ -1200,6 +1200,12 @@ function describeSpend(
  * here is not a lesser failure than missing the real thing; it is how people
  * learn to scroll past the checklist.
  */
+/** Who counts as an ad lead for a health check: the client's own rule, or any ad id. */
+function adLeadRule(client: Client): SQL {
+  const own = paidLeadPredicate({ mode: client.paidLeadFilter, tag: client.paidLeadTag });
+  return own ? sql`(${own} OR ${FROM_AD})` : FROM_AD;
+}
+
 async function checkSpendLeadCoherence(client: Client): Promise<HealthCheck> {
   const base = { id: "coherence", label: "Spend / lead coherence" };
   const window = trailingWindowInclusive(30, client.timezone);
@@ -1209,15 +1215,16 @@ async function checkSpendLeadCoherence(client: Client): Promise<HealthCheck> {
     /*
      * This client's own funnel only, through the ledger relation: tag rows or
      * pipeline rows by its mode, and in a shared sub-account only the people
-     * the split gives it.
+     * the split gives it. Every lead, ad or not — plus ad leads booked straight
+     * from a calendar, which never enter New lead, whether an ad id or the
+     * client's lead tag says they came from an ad: without them a client whose
+     * ads fill its calendar read "zero leads reached the CRM".
      */
     db
       .execute(sql`
         SELECT COUNT(DISTINCT st.opportunity_id)::int AS leads
-          FROM ${FUNNEL_TRANSITIONS} st
-         WHERE st.client_id = ${client.id}
-           AND st.to_canonical::text = 'new_lead'
-           AND st.changed_at >= ${window.startUtc}
+          FROM ${leadLedger(client.id, window, adLeadRule(client))} st
+         WHERE st.to_canonical::text = 'new_lead'
       `)
       .then((r) => resultRows<{ leads: number }>(r)),
   ]);
@@ -1273,6 +1280,11 @@ async function checkSpendLeadCoherence(client: Client): Promise<HealthCheck> {
  * `new_lead`. Of the paid leads first seen in that window, 18 entered at
  * `appointment_booked` and 0 at `new_lead`.
  *
+ * An ad lead like those now counts when its card arrives (`leadArrivals`), so
+ * what still fires this is people the paid rule doesn't recognise arriving
+ * below New lead: no campaign id or lead tag on them, or a client counting
+ * every lead whose bookings come from elsewhere.
+ *
  * A booking rate above 100% is not a good month. It is the funnel telling us
  * its own top is missing, and every lead-denominated figure — cost per lead,
  * booking rate, opt-in rate — is unusable while it holds. Amber rather than
@@ -1302,7 +1314,8 @@ async function checkFunnelShape(client: Client): Promise<HealthCheck> {
     return { ...base, level: "green", message: "No funnel activity in 30 days" };
   }
 
-  if (appts > leads) {
+  // A few more bookings than new leads is ordinary (`LEAD_SLACK`); a multiple isn't.
+  if (!funnelCoherence(funnel).leadsRecorded) {
     return {
       ...base,
       level: "amber",
@@ -1310,7 +1323,7 @@ async function checkFunnelShape(client: Client): Promise<HealthCheck> {
         leads === 0
           ? `${appts} appointments but no lead ever entered the first stage`
           : `${appts} appointments against ${leads} leads — a ${Math.round((appts / leads) * 100)}% booking rate`,
-      hint: "Leads are entering the pipeline below the top — usually ads driving straight to a calendar, or the stage they land in not being mapped to New Lead. Cost per lead and booking rate are not meaningful until the entry stage is mapped.",
+      hint: "People are booking without passing New Lead and without being recognised as ad leads, so they don't count as leads. Check the ads pass campaign IDs or the lead tag is applied, or map the stage they land in to New Lead. Cost per lead and booking rate are not meaningful until then.",
     };
   }
 

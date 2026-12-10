@@ -3793,7 +3793,8 @@ function BackfillStep({
         GoHighLevel keeps no record of the stages a lead passed through, so the
         import knows when each lead came in, its source and ad, and the stage it
         is in now — not the steps in between. Map your pipeline stages first: a
-        lead counts once its pipeline has a stage mapped to New lead. Full
+        lead counts when its card enters a stage mapped to New lead, or, for
+        someone from an ad, wherever their card first lands. Full
         stage-by-stage history begins from when the webhook went live.
       </p>
 

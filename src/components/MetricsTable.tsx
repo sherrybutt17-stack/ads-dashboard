@@ -124,6 +124,10 @@ function FunnelGapNote({ rows }: { rows: MetricRow[] }) {
    */
   let topGap: MetricRow | null = null;
   let showGap: MetricRow | null = null;
+  // A few more bookings than new leads blanks Book % too, and isn't a fault.
+  const overbooked = rows.some(
+    (r) => r.funnel.appointment_booked > r.funnel.new_lead && funnelCoherence(r.funnel).leadsRecorded,
+  );
   for (const r of rows) {
     const { leadsRecorded, showsRecorded } = funnelCoherence(r.funnel);
     if (!leadsRecorded) {
@@ -136,7 +140,7 @@ function FunnelGapNote({ rows }: { rows: MetricRow[] }) {
       showGap = r;
     }
   }
-  if (!topGap && !showGap) return null;
+  if (!topGap && !showGap && !overbooked) return null;
 
   return (
     <div
@@ -150,13 +154,21 @@ function FunnelGapNote({ rows }: { rows: MetricRow[] }) {
         <>
           {formatNumber(topGap.funnel.appointment_booked)} appointments were
           booked against {formatNumber(topGap.funnel.new_lead)} leads in the{" "}
-          {topGap.label.toLowerCase()} window. An appointment is a lead that
-          booked, so it cannot outnumber them — leads are entering the pipeline
-          below its top, usually because the ads drive straight to a calendar
-          and the stage they land in is not mapped to New Lead.{" "}
+          {topGap.label.toLowerCase()}{" "}
+          window, far more than earlier leads booking late would explain — people are entering the pipeline below its top
+          without being recognised as ad leads: no campaign ID or lead tag on
+          them, and the stage they land in isn&rsquo;t mapped to New Lead.{" "}
           <strong style={{ color: "var(--text-secondary)" }}>Book %</strong> and{" "}
           <strong style={{ color: "var(--text-secondary)" }}>Optin %</strong>{" "}
           divide by that lead count, so neither is shown.{" "}
+        </>
+      )}
+      {overbooked && (
+        <>
+          Where a few more people booked than became leads,{" "}
+          <strong style={{ color: "var(--text-secondary)" }}>Book %</strong>{" "}
+          is blank: some booked from an earlier period&rsquo;s leads, or booked
+          twice.{" "}
         </>
       )}
       {showGap && (
@@ -172,9 +184,13 @@ function FunnelGapNote({ rows }: { rows: MetricRow[] }) {
           attended&rdquo;.{" "}
         </>
       )}
-      The counts themselves are untouched — only the ratios built on them are
-      withheld. Map the missing stages in Setup and these fill in immediately;
-      the transitions are already stored.
+      {(topGap || showGap) && (
+        <>
+          The counts themselves are untouched — only the ratios built on them are
+          withheld. Map the missing stages in Setup and these fill in immediately;
+          the transitions are already stored.
+        </>
+      )}
     </div>
   );
 }

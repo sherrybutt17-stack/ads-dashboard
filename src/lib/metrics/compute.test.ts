@@ -1,7 +1,9 @@
 import { describe, it, expect } from "vitest";
+import type { CanonicalStage } from "@/lib/stages";
 import {
   div,
   derive,
+  bookingNote,
   funnelCoherence,
   pctChange,
   sumAds,
@@ -141,6 +143,25 @@ describe("rates the funnel contradicts", () => {
     // Every lead booked. Unusual, not impossible — the boundary is `>`, not `>=`.
     const d = derive(funnel({ new_lead: 12, appointment_booked: 12 }), ads());
     expect(d.bookPct).toBe(1);
+  });
+
+  it("🔴 keeps cost per lead when a few more booked than became leads", () => {
+    /*
+     * One person booking twice is one lead and two appointments, and last
+     * month's lead books this month. Blanking cost per lead for that hid a
+     * correct figure from clients whose ads fill a calendar.
+     */
+    const d = derive(funnel({ new_lead: 15, appointment_booked: 16 }), ads({ spend: 1655 }));
+    expect(d.cpLead).toBeCloseTo(110.33, 2);
+    expect(d.bookPct, "a booking rate above 100% is never shown").toBeNull();
+    expect(bookingNote(funnel({ new_lead: 15, appointment_booked: 16 }), d.bookPct)).toBe(
+      "more than this period's new leads",
+    );
+    // A fifth over, and two at least — but a multiple is still a missing top.
+    expect(funnelCoherence(funnel({ new_lead: 30, appointment_booked: 36 })).leadsRecorded).toBe(true);
+    expect(funnelCoherence(funnel({ new_lead: 11, appointment_booked: 16 })).leadsRecorded).toBe(false);
+    expect(funnelCoherence(funnel({ new_lead: 2, appointment_booked: 4 })).leadsRecorded).toBe(true);
+    expect(funnelCoherence(funnel({ new_lead: 0, appointment_booked: 1 })).leadsRecorded).toBe(false);
   });
 
   it("suppresses the opt-in rate along with the booking rate", () => {
@@ -566,5 +587,40 @@ describe("formatting", () => {
   it("keeps zero distinct from missing", () => {
     expect(formatNumber(0)).toBe("0");
     expect(formatNumber(null)).toBe(DASH);
+  });
+});
+
+describe("funnel steps and what the CRM is mapped to", () => {
+  const path = ["new_lead", "contacted", "appointment_booked", "showed", "closed_won"] as CanonicalStage[];
+  const counts = funnel({ new_lead: 16, contacted: 0, appointment_booked: 16, showed: 0, closed_won: 2 });
+
+  it("🔴 marks a stage nothing records as untracked, with no drop-off either side", () => {
+    const steps = buildFunnelSteps(counts, path, new Set<CanonicalStage>(["appointment_booked", "closed_won"]));
+    const by = new Map(steps.map((s) => [s.stage, s]));
+    expect(by.get("showed")).toMatchObject({ tracked: false, conversionFromPrevious: null, droppedFromPrevious: null });
+    expect(by.get("closed_won")).toMatchObject({ count: 2, conversionFromPrevious: null });
+    expect(by.get("contacted")!.tracked).toBe(false);
+    // Leads are counted without a New lead stage: ad leads arrive there.
+    expect(by.get("new_lead")!.tracked).toBeUndefined();
+  });
+
+  it("keeps people recorded before a stage was unmapped", () => {
+    const steps = buildFunnelSteps({ ...counts, showed: 9 }, path, new Set<CanonicalStage>(["appointment_booked"]));
+    expect(steps[3]).toMatchObject({ count: 9, conversionFromPrevious: 9 / 16 });
+    expect(steps[3].tracked).toBeUndefined();
+  });
+
+  it("🔴 doesn't call people who skipped a stage lost", () => {
+    // 16 leads, 5 marked contacted, 16 booked: 11 booked from the calendar.
+    const steps = buildFunnelSteps(funnel({ new_lead: 16, contacted: 5, appointment_booked: 16 }), path);
+    expect(steps[1]).toMatchObject({ count: 5, skippedPast: true, conversionFromPrevious: null, droppedFromPrevious: null });
+    // A funnel that narrows the ordinary way still shows its drop-offs.
+    const narrowing = buildFunnelSteps(funnel({ new_lead: 16, contacted: 10, appointment_booked: 6 }), path);
+    expect(narrowing[1]).toMatchObject({ conversionFromPrevious: 10 / 16, droppedFromPrevious: 6 });
+    expect(narrowing[1].skippedPast).toBeUndefined();
+  });
+
+  it("without a mapping, tracks every stage as before", () => {
+    expect(buildFunnelSteps(counts, path).every((s) => s.tracked === undefined)).toBe(true);
   });
 });

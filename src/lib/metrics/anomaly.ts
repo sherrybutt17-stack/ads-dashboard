@@ -1,5 +1,5 @@
 import { METRIC_POLARITY, formatCurrency, formatNumber } from "./compute";
-import { dayLabel } from "@/lib/dates";
+import { dayLabel, shiftDateKey } from "@/lib/dates";
 import type { DailyPoint } from "./queries";
 
 /**
@@ -239,6 +239,17 @@ export interface AnomalyInput {
    * tell" rather than fabricating gaps.
    */
   adDataDays?: ReadonlySet<string>;
+  /**
+   * What the full syncs on record read (`getSyncCoverage`); null or omitted
+   * when unknown.
+   *
+   * A day they read after it ended, with no rows, is a day the ads didn't run —
+   * not a gap: a Google account that rests at weekends was told every weekend
+   * was missing and its spend understated. And a day later than `through` is
+   * not whole yet: yesterday, for a US client, until the morning's sync, was
+   * judged at half its spend and reported as a collapse.
+   */
+  coverage?: { days: ReadonlySet<string>; through: string } | null;
   currency?: string;
 }
 
@@ -301,14 +312,14 @@ interface Flag {
 }
 
 export function detectAnomalies(input: AnomalyInput): AnomalyReport {
-  const { series, testFrom, testTo, todayKey, adDataDays, currency = "USD" } = input;
+  const { series, testFrom, testTo, todayKey, adDataDays, coverage, currency = "USD" } = input;
   if (series.length === 0) return { findings: [], judgedDays: 0, testedDays: 0 };
 
   const hasAds = (key: string) => !adDataDays || adDataDays.has(key);
 
-  /** A day is judgeable when it is inside the range and finished. */
+  /** A day is judgeable when it is inside the range, finished, and read whole. */
   const testable = (key: string) =>
-    key >= testFrom && key <= testTo && key < todayKey;
+    key >= testFrom && key <= testTo && key < todayKey && (!coverage || key <= coverage.through);
 
   const out: Anomaly[] = [];
   const judged = new Set<string>();
@@ -347,6 +358,14 @@ export function detectAnomalies(input: AnomalyInput): AnomalyReport {
       // absolute floor, so this comparison is the only place a value passes.
       const score = Math.abs(deviation) / robustScale(spec, baseline);
       if (!Number.isFinite(score) || score < THRESHOLD) continue;
+      /*
+       * Money on an account whose ordinary day is $0 but which had days like
+       * this one inside its own 28: pay-per-lead ads (Google Local Services)
+       * charge only when a lead comes in, so every charge read as "this
+       * account normally records none" (10 Dec 2026). Not unusual unless it is
+       * more than twice anything the baseline has seen.
+       */
+      if (spec.scale === "money" && centre === 0 && deviation > 0 && baseline.some((v) => v * 2 >= value)) continue;
 
       flags.push({
         index: i,
@@ -502,10 +521,19 @@ function describe(
  * Only gaps that interrupt an established run are reported: at least one day
  * with ad data must precede them in the series. A client whose account was
  * connected halfway through the month has no gap, just a start date.
+ *
+ * With sync coverage on record, two kinds of empty day are no gap at all: one
+ * a full sync read after it ended (the ads didn't run), and yesterday while
+ * its sync is still to come. Any other day nothing was recorded for, later
+ * than the last full read, says so — no full update ran after it ended.
  */
 function gaps(input: AnomalyInput): Anomaly[] {
-  const { series, testFrom, testTo, todayKey, adDataDays } = input;
+  const { series, testFrom, testTo, todayKey, adDataDays, coverage } = input;
   if (!adDataDays) return [];
+  // Yesterday's full read is this morning's job: its absence says nothing yet.
+  const yesterday = shiftDateKey(todayKey, -1);
+  const held = (key: string) =>
+    adDataDays.has(key) || (coverage ? coverage.days.has(key) || key === yesterday : false);
 
   const out: Anomaly[] = [];
   let sawData = false;
@@ -514,14 +542,14 @@ function gaps(input: AnomalyInput): Anomaly[] {
   while (i < series.length) {
     const key = series[i].dateKey;
 
-    if (adDataDays.has(key)) {
+    if (held(key)) {
       sawData = true;
       i++;
       continue;
     }
 
     let j = i;
-    while (j + 1 < series.length && !adDataDays.has(series[j + 1].dateKey)) j++;
+    while (j + 1 < series.length && !held(series[j + 1].dateKey)) j++;
 
     const run = series.slice(i, j + 1).map((p) => p.dateKey);
     const inRange = run.filter((k) => k >= testFrom && k <= testTo && k < todayKey);
@@ -548,10 +576,7 @@ function gaps(input: AnomalyInput): Anomaly[] {
          */
         score: Number.MAX_SAFE_INTEGER,
         tone: "bad",
-        text:
-          days === 1
-            ? `No ad data recorded for ${dayLabel(startKey)}. Either the account was paused that day or the sync did not run — the connection health panel tells them apart. Spend and cost figures covering it are understated.`
-            : `No ad data recorded for ${days} days (${dayLabel(startKey)}–${dayLabel(endKey)}). Either the account was paused or the sync did not run — the connection health panel tells them apart. Spend and cost figures covering those days are understated.`,
+        text: gapText(days, startKey, endKey, Boolean(coverage && startKey > coverage.through)),
       });
     }
 
@@ -559,4 +584,16 @@ function gaps(input: AnomalyInput): Anomaly[] {
   }
 
   return out;
+}
+
+function gapText(days: number, startKey: string, endKey: string, behind: boolean): string {
+  const when = days === 1 ? dayLabel(startKey) : `${days} days (${dayLabel(startKey)}–${dayLabel(endKey)})`;
+  const it = days === 1 ? "it" : "them";
+  // Known: the platform was never fully read after these days ended.
+  if (behind) {
+    return `No ad data recorded for ${when}, and no full update has run since ${days === 1 ? "that day" : "those days"} ended. Spend and cost figures covering ${it} may be missing or understated — the connection health panel shows the last update.`;
+  }
+  return days === 1
+    ? `No ad data recorded for ${when}. Either the account was paused that day or the sync did not run — the connection health panel tells them apart. Spend and cost figures covering it are understated.`
+    : `No ad data recorded for ${when}. Either the account was paused or the sync did not run — the connection health panel tells them apart. Spend and cost figures covering those days are understated.`;
 }

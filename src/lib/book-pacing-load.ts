@@ -6,6 +6,7 @@ import {
   getBookAggregates,
   getGoogleCurrencies,
   getTiktokCurrencies,
+  yesterdaysStillLoading,
   type BookAggregate,
   type BookWindow,
 } from "@/lib/metrics/queries";
@@ -23,8 +24,9 @@ import { AD_PLATFORMS, type AdPlatform } from "@/lib/platforms";
 /**
  * Feeding `buildBookPacing` from the database in a fixed number of queries.
  *
- * Five, regardless of how many clients are in the book: the budgets, the two
- * currency maps, and `getBookAggregates` (itself three statements) covering
+ * Seven, regardless of how many clients are in the book: the budgets and which
+ * of yesterday's figures are still loading, then the two currency maps, the
+ * pipe states, and `getBookAggregates` (itself three statements) covering
  * every client's month-to-date and complete-days spend at once. The naive shape
  * — `loadPacing` per client — is five queries EACH, which on a book of twelve
  * is sixty queries to render one panel.
@@ -53,8 +55,38 @@ export async function loadBookPacing(
   const ids = clients.map((c) => c.id);
 
   try {
+    /*
+     * First, because they decide the complete-days window: for a US client,
+     * yesterday's spend is half a day until the platform's morning sync, and
+     * the client's own page leaves it out (`loadPacing`). Judged whole here,
+     * the book called them underspending while their page said on pace.
+     */
+    const [budgetRows, loading] = await Promise.all([
+      db.select().from(adBudgets).where(inArray(adBudgets.clientId, ids)),
+      yesterdaysStillLoading(clients).catch((err) => {
+        console.error("[book] loading days unavailable:", err);
+        return new Set<string>();
+      }),
+    ]);
+
+    const amountsOf = (c: Client, month: string) =>
+      AD_PLATFORMS.flatMap((platform) => {
+        const rows = budgetRows
+          .filter((r) => r.clientId === c.id && r.platform === platform)
+          .map((r) => ({
+            effectiveFrom: r.effectiveFrom,
+            monthlyAmount: r.monthlyAmount === null ? null : Number(r.monthlyAmount),
+          }));
+        const amount = budgetForMonth(rows, month);
+        // A null amount is an explicit "no budget from this month", which is
+        // not a commitment and must not be summed as one.
+        return amount === null ? [] : [{ platform, amount }];
+      });
+
     const windows: BookWindow[] = [];
     const shapes = new Map<string, ReturnType<typeof monthShape>>();
+    /** Days whose spend is whole, where that is fewer than the days before today. */
+    const completeDays = new Map<string, number>();
 
     for (const c of clients) {
       const month = monthKey ?? currentMonthKey(c.timezone);
@@ -69,10 +101,16 @@ export async function loadBookPacing(
        * kind of thing that later reads as a real zero.
        */
       const todayInMonth = `${shape.monthKey}-${String(shape.dayOfMonth).padStart(2, "0")}`;
+      const running = shape.dayOfMonth > 1 && shape.dayOfMonth <= shape.daysInMonth;
+      const waiting =
+        running &&
+        month === currentMonthKey(c.timezone) &&
+        amountsOf(c, month).some((b) => loading.has(`${c.id}:${b.platform}`));
+      if (waiting) completeDays.set(c.id, shape.dayOfMonth - 2);
       const throughKey =
         shape.dayOfMonth > shape.daysInMonth
           ? shape.endKey
-          : shiftDateKey(todayInMonth, -1);
+          : shiftDateKey(todayInMonth, waiting ? -2 : -1);
       const completeWindow =
         throughKey < shape.startKey
           ? windowFromKeys(shape.startKey, shape.startKey, c.timezone)
@@ -86,12 +124,11 @@ export async function loadBookPacing(
       });
     }
 
-    const [aggregates, googleCurrencies, tiktokCurrencies, budgetRows, pipeStates] =
+    const [aggregates, googleCurrencies, tiktokCurrencies, pipeStates] =
       await Promise.all([
         getBookAggregates(windows),
         getGoogleCurrencies(ids),
         getTiktokCurrencies(ids),
-        db.select().from(adBudgets).where(inArray(adBudgets.clientId, ids)),
         /*
          * 🔴 Two queries for the whole book, not two per client. Spend that was
          * never fetched is recorded as zero and reads as an underspend, so the
@@ -128,20 +165,7 @@ export async function loadBookPacing(
         return c.metaCurrency ?? "USD";
       };
 
-      const budgets = AD_PLATFORMS.flatMap((platform) => {
-        const rows = budgetRows
-          .filter((r) => r.clientId === c.id && r.platform === platform)
-          .map((r) => ({
-            effectiveFrom: r.effectiveFrom,
-            monthlyAmount: r.monthlyAmount === null ? null : Number(r.monthlyAmount),
-          }));
-        const amount = budgetForMonth(rows, month);
-        // A null amount is an explicit "no budget from this month", which is
-        // not a commitment and must not be summed as one.
-        return amount === null
-          ? []
-          : [{ platform, amount, currency: currencyOf(platform) }];
-      });
+      const budgets = amountsOf(c, month).map((b) => ({ ...b, currency: currencyOf(b.platform) }));
 
       /*
        * Spend on the BUDGETED platforms only. A client with a Meta budget who
@@ -159,7 +183,8 @@ export async function loadBookPacing(
         return sum;
       };
 
-      const noCompleteDays = shape.dayOfMonth <= 1;
+      const whole = completeDays.get(c.id);
+      const noCompleteDays = whole === undefined ? shape.dayOfMonth <= 1 : whole <= 0;
 
       /*
        * Trust is per BUDGETED platform: a client whose Google sync is broken but
@@ -185,6 +210,7 @@ export async function loadBookPacing(
           : spendOn(byKey.get(`${c.id}:previous`)),
         daysInMonth: shape.daysInMonth,
         dayOfMonth: shape.dayOfMonth,
+        completeDays: whole,
         spendTrusted,
       };
     });

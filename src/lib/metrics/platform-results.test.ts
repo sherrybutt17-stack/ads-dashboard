@@ -173,6 +173,8 @@ describe("TikTok results", () => {
     await harness.db.execute(row("2026-09-01", 100, { metrics: { objective_type: "LEAD_GENERATION" }, results: { value: 48, objective: "LEAD_GENERATION" } }));
     await harness.db.execute(row("2026-09-02", 50, { metrics: { objective_type: "LEAD_GENERATION" }, results: { value: 0, objective: null } }));
     await harness.db.execute(row("2026-09-03", 25, { metrics: { conversion: "3" } })); // before results existed
+    // No delivery, a row only for other figures: no results to have missed.
+    await harness.db.execute(row("2026-09-04", 0, { x: { likes: 2 } }));
 
     const [total] = await bq.getPlatformResults("tiktok", CLIENT_A, SEPT, "total");
     // The second day's null objective falls back to the campaign row's own.

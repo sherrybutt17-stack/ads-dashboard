@@ -169,6 +169,36 @@ describe("assembling the book", () => {
     expect(pacing.byCurrency).toEqual([]);
   });
 
+  it("🔴 leaves a half-loaded yesterday out, as the client's own page does", async () => {
+    /*
+     * The 10th at 09:00 in Los Angeles. The nightly run on the 9th read the 8th
+     * whole and the 9th until 06:30; the 10th's hasn't come. £100 a day through
+     * the 8th and £20 so far for the 9th is on pace — judged over nine days it
+     * read £820 against £900 and called them underspending.
+     */
+    await livePipe(CLIENT_A);
+    await harness.db.execute(sql`DELETE FROM sync_runs`);
+    await harness.db.execute(sql`
+      INSERT INTO sync_runs (client_id, kind, status, started_at, finished_at, rows_written, meta)
+      VALUES (${CLIENT_A}, 'meta_daily', 'success', '2026-08-09T13:30:00Z'::timestamptz,
+              '2026-08-09T13:31:00Z'::timestamptz, 28, '{"since":"2026-07-13","until":"2026-08-09","accounts":1}'::jsonb)
+    `);
+    await harness.db.execute(sql`
+      INSERT INTO ad_budgets (client_id, platform, effective_from, monthly_amount)
+      VALUES (${CLIENT_A}, 'meta', '2026-08', 3100)
+    `);
+    for (let d = 1; d <= 9; d++) {
+      await harness.db.execute(sql`
+        INSERT INTO fb_daily_metrics (client_id, date, level, spend)
+        VALUES (${CLIENT_A}, ${`2026-08-${String(d).padStart(2, "0")}`}, 'campaign', ${d === 9 ? 20 : 100})
+      `);
+    }
+    const { pacing, error } = await mod.loadBookPacing([client(CLIENT_A, "Acme")]);
+    expect(error).toBeNull();
+    expect(pacing.rows[0].status).toBe("on_pace");
+    expect(pacing.rows[0].spentToDate).toBe(820);
+  });
+
   it("reports a genuine underspend on a healthy pipe", async () => {
     await livePipe(CLIENT_A);
     await budget(CLIENT_A, 3100);

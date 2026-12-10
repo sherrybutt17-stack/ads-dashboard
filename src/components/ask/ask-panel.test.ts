@@ -102,6 +102,35 @@ describe("the Ask panel", () => {
     expect(t).toContain("Emails and phone numbers typed into a question are removed; names aren't");
   });
 
+  it("shows an answer's bold, lists and table as such — never the raw stars and pipes", () => {
+    const html = render({
+      initialAnswers: [
+        answer({
+          answer:
+            "Meta spent **$2,847.32**.\n\n- 46 leads\n- 12 appointments\n\n| Campaign | Spend |\n|---|---|\n| LASIK | $1,200.00 |",
+        }),
+      ],
+    });
+    expect(html).toContain('<strong class="font-semibold"');
+    expect(html).toContain("<ul");
+    expect(html).toContain("<li><span>46 leads</span></li>");
+    // Each block reads in its own direction: an Urdu answer right to left.
+    expect(html).toContain('<p dir="auto">');
+    expect(html).toContain("<table");
+    expect(html).toContain("<th");
+    const t = text(html);
+    expect(t).toContain("Meta spent $2,847.32.");
+    expect(t).not.toContain("**");
+    expect(t).not.toContain("|");
+  });
+
+  it("🔴 shows markup in an answer as text, never as markup", () => {
+    const html = render({ initialAnswers: [answer({ answer: "<script>alert(1)</script> **<img src=x>**" })] });
+    expect(html).not.toContain("<script>");
+    expect(html).not.toContain("<img");
+    expect(html).toContain("&lt;script&gt;");
+  });
+
   it("doesn't claim there are no questions when the history couldn't be read", () => {
     const t = text(render({ initialAnswers: [], unavailable: "Ask isn't available right now." }));
     expect(t).toContain("Earlier questions couldn't be loaded just now.");

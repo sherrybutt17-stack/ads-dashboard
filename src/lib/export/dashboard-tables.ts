@@ -176,7 +176,8 @@ function funnelTable(data: DashboardData): CsvTable {
     headers: ["Stage", "Entered in period", "% of previous stage"],
     rows: data.funnel.map((s) => [
       text(STAGE_LABELS[s.stage]),
-      num(s.count),
+      // A stage nothing is mapped to is unknown, not zero, as on the screen.
+      s.tracked === false ? text("not tracked") : num(s.count),
       percent(s.conversionFromPrevious),
     ]),
   };

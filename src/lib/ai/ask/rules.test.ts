@@ -11,9 +11,10 @@ import {
   utcNextDayStart,
   utcNextMonthStart,
 } from "./limits";
-import { resolveAskPeriod } from "./periods";
+import { endPeriodAt, periodRefusal, resolveAskPeriod } from "./periods";
 import { scrubQuestion } from "./scrub";
-import { askSystemPrompt } from "./prompt";
+import { appPlaces, askSystemPrompt } from "./prompt";
+import { SECTION_GROUPS, SECTIONS } from "@/lib/dashboard/registry";
 import { DAILY_ASKS_PER_CLIENT, MAX_ANSWERS_PER_CLIENT } from "./shared";
 
 /**
@@ -149,8 +150,97 @@ describe("what a period means — the dashboard's own windows", () => {
   it("refuses a month that has not started, and anything it does not know", () => {
     expect(resolveAskPeriod("2027-01", tz, now)).toBeNull();
     expect(resolveAskPeriod("2026-13", tz, now)).toBeNull();
-    expect(resolveAskPeriod("yesterday", tz, now)).toBeNull();
+    expect(resolveAskPeriod("since launch", tz, now)).toBeNull();
     expect(resolveAskPeriod("", tz, now)).toBeNull();
+  });
+
+  it("reads yesterday, today, and single days by their date", () => {
+    expect(resolveAskPeriod("yesterday", tz, now)).toMatchObject({
+      startKey: "2026-12-03",
+      endKey: "2026-12-03",
+      days: 1,
+      name: "yesterday",
+      kind: "fixed",
+      includesToday: false,
+    });
+    expect(resolveAskPeriod("today", tz, now)).toMatchObject({
+      startKey: "2026-12-04",
+      endKey: "2026-12-04",
+      includesToday: true,
+    });
+    expect(resolveAskPeriod("2026-11-17", tz, now)).toMatchObject({
+      startKey: "2026-11-17",
+      endKey: "2026-11-17",
+      days: 1,
+      name: "Tuesday 17 Nov 2026",
+      label: "17 Nov 2026",
+    });
+    // Today counts; tomorrow has no figures.
+    expect(resolveAskPeriod("2026-12-04", tz, now)?.includesToday).toBe(true);
+    expect(resolveAskPeriod("2026-12-05", tz, now)).toBeNull();
+    expect(resolveAskPeriod("2026-02-30", tz, now)).toBeNull();
+  });
+
+  it("runs weeks Monday to Sunday: last week whole, this week to yesterday", () => {
+    // 4 Dec 2026 is a Friday.
+    expect(resolveAskPeriod("last_week", tz, now)).toMatchObject({
+      startKey: "2026-11-23",
+      endKey: "2026-11-29",
+      days: 7,
+      kind: "fixed",
+    });
+    expect(resolveAskPeriod("this_week", tz, now)).toMatchObject({
+      startKey: "2026-11-30",
+      endKey: "2026-12-03",
+      days: 4,
+      kind: "so_far",
+    });
+    // On a Monday, this week so far is today alone; last week ended yesterday.
+    const monday = new Date("2026-11-30T18:00:00Z");
+    expect(resolveAskPeriod("this_week", tz, monday)).toMatchObject({
+      startKey: "2026-11-30",
+      endKey: "2026-11-30",
+      includesToday: true,
+    });
+    expect(resolveAskPeriod("last_week", tz, monday)).toMatchObject({ startKey: "2026-11-23", endKey: "2026-11-29" });
+    // On a Sunday, last week is the one before this one.
+    const sunday = new Date("2026-12-06T18:00:00Z");
+    expect(resolveAskPeriod("last_week", tz, sunday)).toMatchObject({ startKey: "2026-11-23", endKey: "2026-11-29" });
+    expect(resolveAskPeriod("this_week", tz, sunday)).toMatchObject({ startKey: "2026-11-30", endKey: "2026-12-05" });
+  });
+
+  it("reads any range the date picker could show, in one spelling", () => {
+    const range = resolveAskPeriod("2026-11-03..2026-11-09", tz, now);
+    expect(range).toMatchObject({
+      id: "2026-11-03..2026-11-09",
+      startKey: "2026-11-03",
+      endKey: "2026-11-09",
+      days: 7,
+      label: "3–9 Nov 2026",
+      name: "Tuesday 3 Nov 2026 to Monday 9 Nov 2026",
+    });
+    for (const spelling of ["2026-11-03 to 2026-11-09", "2026-11-03 – 2026-11-09", "2026-11-03/2026-11-09"]) {
+      expect(resolveAskPeriod(spelling, tz, now)?.id, spelling).toBe("2026-11-03..2026-11-09");
+    }
+    // Backwards, past today, or longer than the picker's year: refused, with a reason.
+    expect(resolveAskPeriod("2026-11-09..2026-11-03", tz, now)).toBeNull();
+    expect(periodRefusal("2026-11-09..2026-11-03", tz, now)).toContain("ends before it starts");
+    expect(resolveAskPeriod("2026-11-03..2026-12-09", tz, now)).toBeNull();
+    expect(periodRefusal("2026-11-03..2026-12-09", tz, now)).toContain("past today");
+    expect(resolveAskPeriod("2025-01-01..2026-12-01", tz, now)).toBeNull();
+    expect(periodRefusal("2025-01-01..2026-12-01", tz, now)).toContain("longer than 365 days");
+    expect(periodRefusal("since launch", tz, now)).toContain("YYYY-MM-DD..YYYY-MM-DD");
+  });
+
+  it("moves a period back a day only when it is rolling or so far", () => {
+    const today = "2026-12-04";
+    const week = resolveAskPeriod("last_7_days", tz, now)!;
+    expect(endPeriodAt(week, "2026-12-02", today)).toMatchObject({ startKey: "2026-11-26", endKey: "2026-12-02", days: 7 });
+    const thisWeek = resolveAskPeriod("this_week", tz, now)!;
+    expect(endPeriodAt(thisWeek, "2026-12-02", today)).toMatchObject({ startKey: "2026-11-30", endKey: "2026-12-02" });
+    // Yesterday asked for by name stays yesterday: the brief says it is still loading.
+    expect(endPeriodAt(resolveAskPeriod("yesterday", tz, now)!, "2026-12-02", today)).toBeNull();
+    expect(endPeriodAt(resolveAskPeriod("2026-11-03..2026-12-03", tz, now)!, "2026-12-02", today)).toBeNull();
   });
 });
 
@@ -247,15 +337,42 @@ describe("the instructions", () => {
     tier: "full",
   });
 
-  it("forbids figures the tools did not return, and sums across platforms", () => {
+  it("forbids figures the tools did not return, sums done in its head, and CRM counts added across platforms", () => {
     expect(prompt).toContain("USE ONLY NUMBERS THE TOOLS RETURNED");
-    expect(prompt).toContain("never add figures across platforms");
+    expect(prompt).toContain("call calculate and quote its result");
+    expect(prompt).toContain("Never add the CRM's leads, appointments, shows, deals or revenue across platforms");
   });
 
-  it("names the client, today, and the connected platforms", () => {
+  it("names the client, today and yesterday with their weekdays, and the connected platforms", () => {
     expect(prompt).toContain("Kugler Vision");
-    expect(prompt).toContain("4 Dec 2026");
+    expect(prompt).toContain("Today is Friday 4 Dec 2026 and yesterday was Thursday 3 Dec 2026");
+    expect(prompt).toContain("Weeks run Monday to Sunday");
     expect(prompt).toContain("Meta (meta), Google (google)");
+  });
+
+  it("answers in the question's language, with the tools' own digits and signs", () => {
+    expect(prompt).toContain("answer in the language the question is written in");
+    expect(prompt).toContain("Roman Urdu");
+    expect(prompt).toContain("write every number with the digits 0-9");
+  });
+
+  it("never recommends what has stopped spending", () => {
+    expect(prompt).toContain("Never recommend scaling, extending or relying on a campaign or ad the tools mark NOT RUNNING");
+  });
+
+  it("🔴 sends people only to places that exist: the dashboard's own tabs and sections", () => {
+    const places = appPlaces();
+    for (const g of SECTION_GROUPS) expect(places, g.label).toContain(`${g.label} tab:`);
+    for (const s of SECTIONS.filter((x) => x.id !== "lead_filter_note")) expect(places, s.label).toContain(s.label);
+    expect(places).toContain("Connections: the client's ad accounts");
+    expect(prompt).toContain(places);
+    // The kind of place answers used to invent.
+    expect(places).not.toMatch(/performance view|CPM column/i);
+  });
+
+  it("allows bold, bullets and one small table — no headings or links", () => {
+    expect(prompt).toContain("at most 4 columns and 8 rows");
+    expect(prompt).toContain("No headings, no links, no code.");
   });
 
   it("keeps quick answers short", () => {

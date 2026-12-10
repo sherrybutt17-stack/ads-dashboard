@@ -46,6 +46,22 @@ describe("the partial-day trap", () => {
     expect(p.completeDays).toBe(9);
   });
 
+  it("🔴 does not read a half-loaded yesterday as an underspend either", () => {
+    /*
+     * For a US client, yesterday's spend is half a day until the morning's
+     * sync. Nine days at £100 and yesterday at £40 so far: judged over ten
+     * complete days that is £940 against £1,000 — and the pace is stopped at
+     * the ninth instead, with the calendar still saying 20 days to spend in.
+     */
+    const input = { ...onDay(11, 100, 8), spendThroughYesterday: 900, spendToDate: 948, completeDays: 9 };
+    const p = computePacing(input);
+    expect(p.status).toBe("on_pace");
+    expect(p.completeDays).toBe(9);
+    expect(p.projectedSpend).toBe(3000);
+    expect(p.daysRemaining).toBe(20);
+    expect(p.spendToDate).toBe(948);
+  });
+
   it("🔴 projects nothing on day 1 rather than projecting zero", () => {
     // Zero would render as "on track to spend nothing" for every client at
     // once, on the first of every month.

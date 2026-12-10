@@ -10,6 +10,7 @@ import {
   type Client,
   type Contact,
 } from "@/db/schema";
+import { FROM_AD } from "@/lib/metrics/ledger";
 import { CANONICAL_STAGES, type CanonicalStage } from "@/lib/stages";
 import {
   normalizeTag,
@@ -50,9 +51,7 @@ function chunks<T>(items: readonly T[], size: number): T[][] {
 }
 
 /** True when a contact row carries any id an ad platform put there. */
-export const FROM_AD = sql`(c.meta_campaign_id IS NOT NULL OR c.facebook_lead_id IS NOT NULL
-  OR c.google_campaign_id IS NOT NULL OR c.gclid IS NOT NULL
-  OR c.tiktok_campaign_id IS NOT NULL OR c.ttclid IS NOT NULL)`;
+export { FROM_AD };
 
 /* ------------------------------------------------------------------ *
  * Who gets the option

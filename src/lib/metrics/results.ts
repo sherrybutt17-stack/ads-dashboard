@@ -424,6 +424,12 @@ export interface ResultsSummary {
   othersNote: string | null;
   /** Days in range stored before results were collected. */
   notCollected: boolean;
+  /**
+   * The same for the previous period. Results were first collected on
+   * 24 Oct 2026, so a period reaching back before that compares a whole count
+   * with a fraction of one: "+1600%" (10 Dec 2026).
+   */
+  previousNotCollected?: boolean;
   mixedSpend: number;
 }
 
@@ -472,6 +478,7 @@ export function summarizeResults(input: {
     ),
     othersNote: othersFootnote(head.others),
     notCollected: (cur?.rowsWithoutResults ?? 0) > 0,
+    previousNotCollected: (input.previous?.rowsWithoutResults ?? 0) > 0,
     mixedSpend: cur?.mixedSpend ?? 0,
   };
 }

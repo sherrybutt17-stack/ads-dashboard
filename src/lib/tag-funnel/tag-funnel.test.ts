@@ -75,7 +75,8 @@ beforeAll(async () => {
       ('${C.c5}', '${CLIENT_A}', 'g5', 'Ed',  'Five', '{meta,"location denied"}',  NULL,    '2026-09-09T12:00:00Z'),
       ('${C.c6}', '${CLIENT_A}', 'g6', 'Flo', 'Six',  '{meta,booked}',             NULL,    '2026-09-10T08:00:00Z');
 
-    -- The one pipeline card: c1 entered New lead; c2 got a card in Appointment Booked.
+    -- Two pipeline cards: c1 entered New lead; c2, tagged as an ad lead, got a
+    -- card straight in Appointment Booked and counts as a lead when it arrived.
     INSERT INTO opportunities (id, client_id, ghl_opportunity_id, contact_id, status, monetary_value) VALUES
       ('${O1}', '${CLIENT_A}', 'o1', '${C.c1}', 'won', 3500),
       ('${O2}', '${CLIENT_A}', 'o2', '${C.c2}', 'open', NULL);
@@ -112,7 +113,7 @@ describe("who is offered the switch", () => {
 describe("tags mode", () => {
   it("starts out counting the pipeline, exactly as before", async () => {
     const f = await q.getFunnelCounts(CLIENT_A, SEP, undefined, EITHER);
-    expect(f.new_lead).toBe(1);
+    expect(f.new_lead).toBe(2);
     expect(f.appointment_booked).toBe(1);
     expect(f.closed_won).toBe(1);
     expect((await q.getRevenue(CLIENT_A, SEP, undefined, EITHER))?.revenue).toBe(3500);
@@ -125,7 +126,7 @@ describe("tags mode", () => {
       SEP,
     );
     // c3 carries only "lasik", which is unmapped: not a lead.
-    expect(counts).toEqual({ pipeline: 1, tags: 5, current: null });
+    expect(counts).toEqual({ pipeline: 2, tags: 5, current: null });
     // Read-only: the preview's own seeding was rolled back.
     const [h] = await one<{ n: number }>(`SELECT COUNT(*)::int AS n FROM contact_tag_history`);
     expect(h.n).toBe(0);
@@ -215,7 +216,7 @@ describe("tags mode", () => {
   it("gives the pipeline numbers back, untouched, when switched back", async () => {
     await tf.saveTagMapping(CLIENT_A, { mode: "pipeline" });
     const f = await q.getFunnelCounts(CLIENT_A, SEP, undefined, EITHER);
-    expect(f.new_lead).toBe(1);
+    expect(f.new_lead).toBe(2);
     expect(f.appointment_booked).toBe(1);
     expect(f.closed_won).toBe(1);
     expect((await q.getRevenue(CLIENT_A, SEP, undefined, EITHER))?.revenue).toBe(3500);

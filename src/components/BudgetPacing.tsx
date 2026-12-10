@@ -178,7 +178,11 @@ export function BudgetPacing({
             {pacing.completeDays} of {pacing.daysInMonth} days complete
             {markerPct !== null && <> · the mark is an even pace</>}
             {pacing.spendToDate > pacing.spendThroughYesterday && (
-              <> · the lighter tip is today so far, still partial</>
+              pacing.yesterdayLoading ? (
+                <> · the lighter tip is yesterday and today, still loading</>
+              ) : (
+                <> · the lighter tip is today so far, still partial</>
+              )
             )}
           </>
         ) : (

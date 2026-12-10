@@ -58,8 +58,8 @@ export const METRIC_DEFINITIONS: Record<string, MetricDefinition> = {
 
   new_lead: {
     what: "People who became a lead in the CRM during this period.",
-    formula: "Distinct paid leads entering the first pipeline stage.",
-    caveat: `${STAGE_COUNTING} Only leads matching the paid-lead filter are included — see the note under the header for which ones those are.`,
+    formula: "Distinct paid leads entering the first pipeline stage, plus ad leads whose card landed past it.",
+    caveat: `${STAGE_COUNTING} An ad lead booked straight from a calendar, whose card never enters New lead, counts once, when the card arrived. Only leads matching the paid-lead filter are included — see the note under the header for which ones those are.`,
   },
   contacted: {
     what: "Leads the team made contact with.",

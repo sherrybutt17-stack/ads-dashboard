@@ -7,6 +7,7 @@ import {
   metaResultsOf,
   othersFootnote,
   resultsHeadline,
+  summarizeResults,
   tiktokResultType,
   type TypedResults,
 } from "./results";
@@ -151,5 +152,29 @@ describe("formatting", () => {
     expect(
       othersFootnote([t(lpv, 826, 0), t(metaResultType("actions:post_engagement"), 10, 0), t(lead, 2, 0)]),
     ).toBe("Also 826 landing page views and 10 post engagements (+1 more type).");
+  });
+});
+
+describe("summarizeResults across a gap in results history", () => {
+  const row = (count: number, rowsWithoutResults: number) => ({
+    key: "",
+    byType: [t(lead, count, count * 100)],
+    rowsWithoutResults,
+    mixedSpend: 0,
+  });
+
+  it("🔴 says when the previous period was only partly collected", () => {
+    // Results began on 24 Oct 2026: a September compared with it held only its
+    // last days, and October read "+1600%".
+    const s = summarizeResults({ current: row(17, 0), previous: row(1, 25), days: [], dayKeys: [] });
+    expect(s.count).toBe(17);
+    expect(s.previousCount).toBe(1);
+    expect(s.previousNotCollected).toBe(true);
+    expect(s.notCollected).toBe(false);
+  });
+
+  it("says nothing when both were collected in full", () => {
+    const s = summarizeResults({ current: row(17, 0), previous: row(16, 0), days: [], dayKeys: [] });
+    expect(s.previousNotCollected).toBe(false);
   });
 });

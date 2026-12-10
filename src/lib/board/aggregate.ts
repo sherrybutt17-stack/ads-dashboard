@@ -9,6 +9,7 @@ import {
   formatCurrency,
   formatNumber,
   formatPercent,
+  bookingNote,
   funnelCoherence,
   pctChange,
   type AdTotals,
@@ -23,6 +24,7 @@ import {
   getCampaignBreakdown,
   getDailySeries,
   getFunnelByCampaign,
+  getMappedStages,
   getPeriodMetrics,
   type BreakdownSegment,
   type PaidLeadFilter,
@@ -366,6 +368,11 @@ class BoardLoader {
     return this.once(`campaigns:${platform}`, () =>
       getCampaignBreakdown(this.id, this.input.window, platform),
     );
+  }
+
+  /** Which canonical stages the client's CRM is mapped to. */
+  mappedStages() {
+    return this.once("mappedStages", () => getMappedStages(this.id));
   }
 
   funnelByCampaign(platform: AdPlatform) {
@@ -776,7 +783,12 @@ function gate(q: WidgetQuery, c: BoardConnections, reg: Registry): WidgetData | 
  * The line under a headline number, matching the Overview tile word for word,
  * so a figure means the same thing on both screens.
  */
-function kpiFootnote(metric: StatId, b: Bag, currency: string): string | undefined {
+function kpiFootnote(
+  metric: StatId,
+  b: Bag,
+  currency: string,
+  showsTracked: boolean,
+): string | undefined {
   const f = b.funnel;
   if (!f) return undefined;
   const coherence = funnelCoherence(f);
@@ -791,13 +803,13 @@ function kpiFootnote(metric: StatId, b: Bag, currency: string): string | undefin
       return undefined;
     }
     case "appointments":
-      return coherence.leadsRecorded
-        ? `${formatPercent(metricValue("book_pct", b), 1)} of leads`
-        : "more appts than leads recorded";
+      return bookingNote(f, metricValue("book_pct", b));
     case "showed":
-      return coherence.showsRecorded
+      return coherence.showsRecorded && showsTracked
         ? `${formatPercent(metricValue("show_pct", b), 1)} of appts`
         : "attendance not recorded";
+    case "show_pct":
+      return showsTracked ? undefined : "attendance not recorded";
     case "won":
       return `${formatCurrency(metricValue("cp_won", b), currency)} each`;
     case "revenue": {
@@ -953,8 +965,14 @@ async function kpiData(
     ? await Promise.all([L.adTotals("cur"), L.adTotals("prev")])
     : await Promise.all([L.totals(platform, "cur", [metric]), L.totals(platform, "prev", [metric])]);
 
-  const value = L.reg.value(metric, cur);
-  const previous = L.reg.value(metric, prev);
+  // Nothing mapped to Showed makes a show rate unknown, never 0%.
+  const showsTracked =
+    base === "showed" || base === "show_pct"
+      ? (cur.funnel?.showed ?? 0) > 0 || (await L.mappedStages()).has("showed")
+      : true;
+  const known = base !== "show_pct" || showsTracked;
+  const value = known ? L.reg.value(metric, cur) : null;
+  const previous = known ? L.reg.value(metric, prev) : null;
   let spark: number[] | null = null;
   const def = L.reg.get(metric);
   if (def && statSeries(def, platform)) {
@@ -972,7 +990,7 @@ async function kpiData(
     change: pctChange(value, previous),
     spark,
     currency,
-    footnote: kpiFootnote(base, cur, currency),
+    footnote: kpiFootnote(base, cur, currency, showsTracked),
     notes: notes.length ? notes : undefined,
   };
 }
@@ -1572,7 +1590,7 @@ async function funnelData(
   }
   return {
     kind: "funnel",
-    steps: buildFunnelSteps(f, FUNNEL_PATH),
+    steps: buildFunnelSteps(f, FUNNEL_PATH, await L.mappedStages()),
     exits: { no_show: f.no_show, lost: f.lost },
   };
 }

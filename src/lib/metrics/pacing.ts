@@ -102,6 +102,12 @@ export interface PacingInput {
    * has already closed, pass `daysInMonth + 1` — every day is complete.
    */
   dayOfMonth: number;
+  /**
+   * Days whose spend is whole, where that is fewer than the days before today:
+   * yesterday, for a US client, until the morning's sync. `spendThroughYesterday`
+   * then stops at the same day, so the pace compares like with like.
+   */
+  completeDays?: number;
 }
 
 export interface Pacing {
@@ -162,8 +168,10 @@ export function computePacing(input: PacingInput): Pacing {
    * in the confident direction, which is the only kind that does damage.
    */
   const dayOfMonth = Math.min(Math.max(input.dayOfMonth, 1), daysInMonth + 1);
-  const completeDays = Math.min(dayOfMonth - 1, daysInMonth);
-  const daysRemaining = Math.max(daysInMonth - completeDays, 0);
+  const elapsed = Math.min(dayOfMonth - 1, daysInMonth);
+  const completeDays = Math.min(Math.max(input.completeDays ?? elapsed, 0), elapsed);
+  // Days left to spend in are counted from the calendar, never from the sync.
+  const daysRemaining = Math.max(daysInMonth - elapsed, 0);
 
   /*
    * A budget of 0 is a real instruction — "this client is paused, spend

@@ -274,6 +274,8 @@ export const paidLeadFilterEnum = pgEnum("paid_lead_filter", [
  *
  * `pipeline` — the original design: a lead is a GoHighLevel opportunity
  * entering a stage mapped to New lead, and every later step is a stage move.
+ * An ad lead whose card skips New lead — booked straight from a calendar —
+ * counts when the card arrived (`src/lib/metrics/ledger.ts`).
  *
  * `tags` — for sub-accounts whose leads mostly never get a pipeline card. A
  * lead is a contact carrying a mapped tag (or every new contact, or one that

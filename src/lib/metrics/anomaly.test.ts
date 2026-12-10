@@ -506,6 +506,104 @@ describe("days with no ad row", () => {
   });
 });
 
+describe("with the syncs on record", () => {
+  /** Spend on weekdays only, every day read by the next morning's sync. */
+  const weekdays = () => {
+    const s = series(40, { spend: 200, leads: 6 });
+    const rest = (i: number) => {
+      const dow = new Date(`${key(i)}T12:00:00Z`).getUTCDay();
+      return dow === 0 || dow === 6;
+    };
+    for (let i = 0; i < s.length; i++) if (rest(i)) s[i] = point(i, { spend: 0, leads: 0 });
+    const adDataDays = new Set(s.map((p) => p.dateKey).filter((_, i) => !rest(i)));
+    const all = new Set(s.map((p) => p.dateKey));
+    return { s, adDataDays, all };
+  };
+
+  it("🔴 an account that rests at weekends has no gaps and no collapses", () => {
+    /*
+     * Seen live 10 Dec 2026 on a weekday-only Google account: every weekend of
+     * the month was reported missing, its spend "understated" — and those four
+     * findings pushed every real one off the panel.
+     */
+    const { s, adDataDays, all } = weekdays();
+    const found = run(s, {
+      adDataDays,
+      coverage: { days: all, through: key(39) },
+    });
+    expect(found.filter((a) => a.kind === "gap")).toEqual([]);
+    expect(found.some((a) => a.metric === "spend")).toBe(false);
+  });
+
+  it("🔴 never calls a half-loaded yesterday a drop", () => {
+    /*
+     * Seen live 10 Dec 2026 on a TikTok account: yesterday held spend only up
+     * to the morning's partial pull, and the day was reported as "Ad spend
+     * fell" to a fraction of its usual total.
+     */
+    const s = series(40, { spend: 150, leads: 6 });
+    s[39] = point(39, { spend: 20, leads: 0 });
+    const through = key(38);
+    const days = new Set(s.slice(0, 39).map((p) => p.dateKey));
+    const r = report(s, { adDataDays: new Set(s.map((p) => p.dateKey)), coverage: { days, through } });
+    expect(r.findings).toEqual([]);
+    expect(r.testedDays).toBe(39);
+    // Once the morning's sync has read it whole, a real collapse is reported.
+    const whole = { days: new Set(s.map((p) => p.dateKey)), through: key(39) };
+    expect(ids(run(s, { coverage: whole }))).toContain("spend:below");
+  });
+
+  it("does not call yesterday missing before its sync has run", () => {
+    const s = series(40, { spend: 150, leads: 6 });
+    s[39] = point(39, { spend: 0, leads: 0 });
+    const held = new Set(s.slice(0, 39).map((p) => p.dateKey));
+    const found = run(s, { adDataDays: held, coverage: { days: held, through: key(38) } });
+    expect(found.filter((a) => a.kind === "gap")).toEqual([]);
+  });
+
+  it("🔴 says the update stopped when days went by without one", () => {
+    const s = series(40, { spend: 150, leads: 6 });
+    // The last full read was day 34; nothing recorded for 35–39 since.
+    for (const i of [35, 36, 37, 38, 39]) s[i] = point(i, { spend: 0, leads: 0 });
+    const held = new Set(s.slice(0, 35).map((p) => p.dateKey));
+    const [gap] = run(s, { adDataDays: held, coverage: { days: held, through: key(34) } }).filter(
+      (a) => a.kind === "gap",
+    );
+    // Yesterday (39) is still waiting for its own sync.
+    expect(gap.days).toBe(4);
+    expect(gap.startKey).toBe(key(35));
+    expect(gap.text).toContain("no full update has run since those days ended");
+    expect(gap.text).not.toMatch(/paused/);
+  });
+
+  it("🔴 doesn't call each charge of a pay-per-lead account unusual", () => {
+    /*
+     * Google Local Services charges only when a lead comes in: most days $0,
+     * a few at about $70 — and every one read "Ad spend reached $79.38 — this
+     * account normally records none" (10 Dec 2026).
+     */
+    const s = series(40, { spend: 0, leads: 0 });
+    for (const i of [5, 12, 19, 26, 33]) s[i] = point(i, { spend: 70, leads: 0 });
+    s[39] = point(39, { spend: 79.38, leads: 0 });
+    expect(run(s).filter((a) => a.metric === "spend")).toEqual([]);
+    // Far beyond anything it has seen is still worth a look.
+    s[39] = point(39, { spend: 500, leads: 0 });
+    expect(ids(run(s))).toContain("spend:above");
+  });
+
+  it("keeps the doubtful reading for a day no sync can speak for", () => {
+    // An imported day before syncs were logged: paused or missed, we can't say.
+    const s = series(40, { spend: 150, leads: 6 });
+    s[10] = point(10, { spend: 0, leads: 0 });
+    const held = new Set(s.filter((_, i) => i !== 10).map((p) => p.dateKey));
+    const recent = new Set(s.slice(20).map((p) => p.dateKey));
+    const [gap] = run(s, { adDataDays: held, coverage: { days: recent, through: key(39) } }).filter(
+      (a) => a.kind === "gap",
+    );
+    expect(gap.text).toMatch(/paused/);
+  });
+});
+
 /* ------------------------------------------------------------------ *
  * Ranking and volume
  * ------------------------------------------------------------------ */

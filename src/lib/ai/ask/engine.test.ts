@@ -244,6 +244,33 @@ describe("a question answered", () => {
   });
 });
 
+describe("calculations within a question", () => {
+  it("🔴 tries a refused calculation again after a lookup, never from the cache", async () => {
+    // Review, 11 Dec 2026: the same expression refused before the figures were
+    // looked up came back refused from the cache after they were.
+    const sum = { expression: "2847.32 / 46", unit: "money" };
+    const m = scriptedModel(
+      toolCall("c1", sum, "calculate"),
+      toolCall("t1", { platform: "meta", period: "last_30_days" }),
+      toolCall("c2", sum, "calculate"),
+      final("answered", "Meta spent $2,847.32 for 46 leads."),
+    );
+    await ask(m.openai);
+    expect(runTool.mock.calls.filter((c) => c[0] === "calculate")).toHaveLength(2);
+    // A lookup is still made once per distinct call.
+    expect(runTool.mock.calls.filter((c) => c[0] === "get_performance")).toHaveLength(1);
+  });
+
+  it("hands the calculator every figure returned so far, the question's included", async () => {
+    const m = scriptedModel(toolCall("c1", { expression: "1 + 2", unit: "count" }, "calculate"), final("answered", "Done."));
+    await ask(m.openai, { question: "What is 12 plus 30?" });
+    const ctx = runTool.mock.calls[0][2] as { figures: () => { value: number }[]; cache: Map<string, unknown>; currencies: Set<string> };
+    expect(ctx.figures().map((f) => f.value)).toEqual(expect.arrayContaining([12, 30]));
+    expect(ctx.cache).toBeInstanceOf(Map);
+    expect(ctx.currencies).toBeInstanceOf(Set);
+  });
+});
+
 describe("🔴 a progress note before the answer", () => {
   /** A final round as newer models send it: a commentary note, then the answer. */
   function withNote(outcome: string, answer: string): Scripted {
@@ -487,9 +514,9 @@ describe("every way it can go wrong ends in a status, never a throw", () => {
 
   it("a model that never stops looking things up", async () => {
     const m = scriptedModel(
-      ...Array.from({ length: 6 }, (_, i) => toolCall(`t${i}`, { platform: "meta", period: `2026-0${i + 1}` })),
+      ...Array.from({ length: 8 }, (_, i) => toolCall(`t${i}`, { platform: "meta", period: `2026-0${i + 1}` })),
     );
     const out = await ask(m.openai);
-    expect(out).toMatchObject({ status: "failed", error: "too many rounds", calls: 6 });
+    expect(out).toMatchObject({ status: "failed", error: "too many rounds", calls: 8 });
   });
 });

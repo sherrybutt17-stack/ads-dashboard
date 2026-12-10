@@ -9,12 +9,14 @@ import {
   type AskAnswerView,
   type AskFlag,
 } from "@/lib/ai/ask/shared";
+import { parseAnswer, plainAnswer, type Span } from "./answer-markdown";
 
 /**
  * "Ask about [client]": the question box, the answers, and the month's meter.
  *
- * Answers are plain text, never HTML — the model's words are not trusted
- * markup. Every figure in them was checked on the server; any that matched
+ * Answers are text, never HTML — the model's words are not trusted markup.
+ * The little markdown they may carry (lists, **bold**, one small table) is
+ * read by `parseAnswer` into text nodes. Every figure in them was checked on the server; any that matched
  * nothing the dashboard computed arrives flagged, and the flag is shown above
  * the answer, not hidden in it.
  */
@@ -78,6 +80,105 @@ function Meter({ used, of, label }: { used: number; of: number; label: string })
   );
 }
 
+function Spans({ spans }: { spans: Span[] }) {
+  return (
+    <>
+      {spans.map((s, n) => {
+        const node = s.em ? <em>{s.text}</em> : s.text;
+        return s.bold ? (
+          <strong key={n} className="font-semibold" style={{ color: "var(--text-primary)" }}>
+            {node}
+          </strong>
+        ) : (
+          <span key={n}>{node}</span>
+        );
+      })}
+    </>
+  );
+}
+
+/**
+ * An answer's paragraphs, lists and table, from the little markdown the
+ * instructions allow (`parseAnswer`). Text nodes only — never HTML.
+ */
+function AnswerText({ text }: { text: string }) {
+  const blocks = parseAnswer(text);
+  return (
+    <div className="space-y-2 text-[14px] leading-relaxed break-words" style={{ color: "var(--text-secondary)" }}>
+      {blocks.map((b, n) => {
+        switch (b.kind) {
+          case "p":
+            return (
+              <p key={n} dir="auto">
+                {b.lines.map((line, l) => (
+                  <span key={l}>
+                    {l > 0 && <br />}
+                    <Spans spans={line} />
+                  </span>
+                ))}
+              </p>
+            );
+          case "ul":
+            return (
+              <ul key={n} dir="auto" className="list-disc space-y-1 ps-5">
+                {b.items.map((item, k) => (
+                  <li key={k}>
+                    <Spans spans={item} />
+                  </li>
+                ))}
+              </ul>
+            );
+          case "ol":
+            return (
+              <ol key={n} dir="auto" start={b.start} className="list-decimal space-y-1 ps-5">
+                {b.items.map((item, k) => (
+                  <li key={k}>
+                    <Spans spans={item} />
+                  </li>
+                ))}
+              </ol>
+            );
+          case "table":
+            return (
+              <div key={n} className="overflow-x-auto">
+                <table className="w-full border-collapse text-[13px] tabular-nums">
+                  {b.head && (
+                    <thead>
+                      <tr>
+                        {b.head.map((cell, k) => (
+                          <th
+                            key={k}
+                            scope="col"
+                            dir="auto"
+                            className="border-b px-2 py-1.5 text-start font-semibold"
+                            style={{ borderColor: "var(--border)", color: "var(--text-primary)" }}
+                          >
+                            <Spans spans={cell} />
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+                  )}
+                  <tbody>
+                    {b.rows.map((row, r) => (
+                      <tr key={r}>
+                        {row.map((cell, k) => (
+                          <td key={k} dir="auto" className="border-b px-2 py-1.5 align-top" style={{ borderColor: "var(--border)" }}>
+                            <Spans spans={cell} />
+                          </td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            );
+        }
+      })}
+    </div>
+  );
+}
+
 function AnswerCard({
   a,
   now,
@@ -94,7 +195,7 @@ function AnswerCard({
   return (
     <li className="rounded-[var(--radius-lg)] p-4" style={card}>
       <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
-        <p className="min-w-0 text-[14px] font-semibold break-words" style={{ color: "var(--text-primary)" }}>
+        <p dir="auto" className="min-w-0 text-[14px] font-semibold break-words" style={{ color: "var(--text-primary)" }}>
           {isFollowUp && (
             <span className="mr-2 text-[11px] font-medium uppercase tracking-wider" style={{ color: "var(--text-muted)" }}>
               Follow-up
@@ -133,11 +234,7 @@ function AnswerCard({
         </div>
       )}
 
-      {a.answer && (
-        <p className="text-[14px] leading-relaxed whitespace-pre-wrap break-words" style={{ color: "var(--text-secondary)" }}>
-          {a.answer}
-        </p>
-      )}
+      {a.answer && <AnswerText text={a.answer} />}
 
       <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[12px]" style={{ color: "var(--text-muted)" }}>
         {a.tier === "quick" && a.status === "answered" && (
@@ -233,7 +330,7 @@ export function AskPanel({
       // Keep the question after a failure, so trying again is one keypress;
       // never wipe a draft typed while waiting.
       if (a.status !== "failed") setQuestion((cur) => (cur.trim() === q ? "" : cur));
-      setAnnouncement(a.answer ? `Answer: ${a.answer}` : (STATUS_NOTE[a.status] ?? "Answered."));
+      setAnnouncement(a.answer ? `Answer: ${plainAnswer(a.answer)}` : (STATUS_NOTE[a.status] ?? "Answered."));
       if (body.warning) setError(body.warning);
     } catch {
       setError("Could not reach the server. Try again.");
@@ -427,7 +524,7 @@ export function AskPanel({
             How it works
           </div>
           <ul className="list-disc space-y-1.5 pl-4" style={{ color: "var(--text-secondary)" }}>
-            <li>It reads this client&apos;s figures from the dashboard: spend, leads, the funnel, campaigns and budget pacing.</li>
+            <li>It reads this client&apos;s figures from the dashboard: spend, leads, the funnel, campaigns, ads, audience splits, budget pacing and how up to date the data is. Sums and percentages are worked out by the app, not guessed.</li>
             <li>Every number in an answer is checked against those figures. One that doesn&apos;t match is flagged.</li>
             <li>
               The dashboard never sends the AI a lead&apos;s name, email or phone number. Emails and phone numbers

@@ -1142,7 +1142,8 @@ async function tiktokResults(
            ${parent} AS parent,
            COALESCE(SUM(m.spend), 0)::float AS spend,
            0::float AS mixed_spend,
-           COUNT(*) FILTER (WHERE NOT COALESCE(${has}, false))::int AS rows_without_results
+           -- A day with no delivery (a row only for other figures) has no results to miss.
+           COUNT(*) FILTER (WHERE NOT COALESCE(${has}, false) AND m.spend > 0)::int AS rows_without_results
     FROM ${table} m
     ${where}
     ${group}

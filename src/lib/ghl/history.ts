@@ -48,9 +48,11 @@ import type { GhlContact, GhlOpportunity } from "./types";
  *   · a SNAPSHOT — arrival at the current stage, when it last moved.
  *
  * An intake is written only where the opportunity's own pipeline has a stage
- * mapped to New lead — the live path counts a lead the same way, and a
- * pipeline the operator mapped without one is telling us its opportunities
- * are not new leads (Brinton's 588 outbound-email prospects, 27 Oct 2026). It
+ * mapped to New lead, and a pipeline the operator mapped without one is telling
+ * us its opportunities are not new leads (one client's 588 outbound-email
+ * prospects, 27 Oct 2026). People who came from an ad are the exception, live
+ * and imported alike: their card counts as a lead when it arrived, from its
+ * snapshot row (`leadArrivals` in `src/lib/metrics/ledger.ts`). An intake
  * is never written twice: not when the opportunity already has a New lead
  * row, nor when the webhook saw it being created.
  *
@@ -927,7 +929,7 @@ async function importNotes(
     if (totals.contacts > 0) {
       notes.push(
         `GoHighLevel holds ${fmt(totals.contacts)} contacts for this sub-account but no pipeline opportunities. ` +
-          "The dashboard counts a lead when an opportunity enters a stage mapped to New lead, so these contacts don't show as leads.",
+          "The dashboard counts leads from pipeline opportunities, so these contacts don't show as leads.",
       );
     }
     return notes;
@@ -957,7 +959,7 @@ async function importNotes(
 
   if (stages.newLeadByPipeline.size === 0) {
     notes.push(
-      `No stage is mapped to New lead, so ${plural(opps, "the imported opportunity doesn't count as a lead", `none of the ${fmt(opps)} imported opportunities count as leads`)}. ` +
+      `No stage is mapped to New lead, so ${plural(opps, "the imported opportunity counts as a lead", `the ${fmt(opps)} imported opportunities count as leads`)} only when the person came from an ad. ` +
         "Under Map pipeline stages, map the stage new leads arrive in to New lead, then import again.",
     );
   } else {
@@ -966,7 +968,7 @@ async function importNotes(
     if (unled.length > 0) {
       const one = unled.length === 1;
       notes.push(
-        `${named(unled)} ${one ? "has" : "have"} no stage mapped to New lead, so ${one ? "its" : "their"} opportunities count in their stages but not as leads. ` +
+        `${named(unled)} ${one ? "has" : "have"} no stage mapped to New lead, so ${one ? "its" : "their"} opportunities count in their stages, and as leads only when the person came from an ad. ` +
           `If new leads arrive in ${one ? "it" : "one of them"}, map the stage they arrive in to New lead, then import again.`,
       );
     }

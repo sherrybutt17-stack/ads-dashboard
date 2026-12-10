@@ -289,6 +289,69 @@ describe("spend / lead coherence", () => {
     expect(c.message).not.toMatch(/1,500/);
   });
 
+  it("🔴 counts ad leads booked straight from a calendar, which never enter New lead", async () => {
+    /*
+     * Ads that drive to a calendar book people straight into "Appointment
+     * Booked", and this check would have said "zero leads reached the CRM" —
+     * sending someone to debug a lead form that works (10 Dec 2026).
+     */
+    for (let i = 0; i < 4; i++) {
+      const contact = (
+        await run(
+          `INSERT INTO contacts (client_id, ghl_contact_id, meta_campaign_id)
+           VALUES ('${CLIENT_A}', 'cal-${i}', 'camp_1') RETURNING id`,
+        )
+      ).rows[0].id;
+      const opp = (
+        await run(
+          `INSERT INTO opportunities (client_id, ghl_opportunity_id, contact_id, ghl_created_at)
+           VALUES ('${CLIENT_A}', 'cal-opp-${i}', '${contact}', '2026-08-10T12:00:00Z') RETURNING id`,
+        )
+      ).rows[0].id;
+      await run(
+        `INSERT INTO stage_transitions
+           (client_id, opportunity_id, contact_id, to_stage_ghl_id, to_canonical, changed_at, dedupe_key)
+         VALUES ('${CLIENT_A}', '${opp}', '${contact}', 'booked', 'appointment_booked',
+                 '2026-08-10T12:00:00Z', 'cal-dk-${i}')`,
+      );
+    }
+    await run(
+      `INSERT INTO fb_daily_metrics (client_id, date, level, spend)
+       VALUES ('${CLIENT_A}', '2026-08-10', 'campaign', 1655)`,
+    );
+    const c = await check("coherence");
+    expect(c.level).toBe("green");
+    expect(c.message).toContain("4 leads");
+  });
+
+  it("🔴 counts calendar leads the client's tag identifies, with no ad id on them", async () => {
+    const contact = (
+      await run(
+        `INSERT INTO contacts (client_id, ghl_contact_id, tags)
+         VALUES ('${CLIENT_A}', 'tagged-1', ARRAY['facebook-lead']) RETURNING id`,
+      )
+    ).rows[0].id;
+    const opp = (
+      await run(
+        `INSERT INTO opportunities (client_id, ghl_opportunity_id, contact_id, ghl_created_at)
+         VALUES ('${CLIENT_A}', 'tagged-opp', '${contact}', '2026-08-10T12:00:00Z') RETURNING id`,
+      )
+    ).rows[0].id;
+    await run(
+      `INSERT INTO stage_transitions
+         (client_id, opportunity_id, contact_id, to_stage_ghl_id, to_canonical, changed_at, dedupe_key)
+       VALUES ('${CLIENT_A}', '${opp}', '${contact}', 'booked', 'appointment_booked',
+               '2026-08-10T12:00:00Z', 'tagged-dk')`,
+    );
+    await run(
+      `INSERT INTO fb_daily_metrics (client_id, date, level, spend)
+       VALUES ('${CLIENT_A}', '2026-08-10', 'campaign', 100)`,
+    );
+    const c = await check("coherence", client({ paidLeadFilter: "tagged", paidLeadTag: "facebook-lead" }));
+    expect(c.level).toBe("green");
+    expect(c.message).toContain("1 leads");
+  });
+
   it("does not read another client's spend or leads", async () => {
     await seedLeads(5, CLIENT_B);
     await run(
@@ -339,7 +402,8 @@ describe("funnel shape", () => {
 
   it("names the case where no lead entered the first stage at all", async () => {
     // Division would be Infinity here, so the message has to be built without
-    // one — the shape this check is most likely to meet on a calendar funnel.
+    // one. These cards have no contact, so nothing says they came from an ad:
+    // an ad lead booked from a calendar counts as a lead and never gets here.
     await seedStage("appointment_booked", 9, "a");
     const c = await check("funnel_shape", shaped());
     expect(c.level).toBe("amber");
@@ -354,6 +418,14 @@ describe("funnel shape", () => {
     const c = await check("funnel_shape", shaped());
     expect(c.level).toBe("green");
     expect(c.message).toBe("20 leads, 6 appointments");
+  });
+
+  it("🔴 passes when a few more booked than became leads", async () => {
+    // Fifteen leads and sixteen bookings: one person booked twice, or a lead
+    // from last month booked now. Nothing about the mapping is wrong.
+    await seedStage("new_lead", 15, "l");
+    await seedStage("appointment_booked", 16, "a");
+    expect((await check("funnel_shape", shaped())).level).toBe("green");
   });
 
   it("passes when appointments exactly equal leads", async () => {

@@ -10,6 +10,7 @@ import {
   formatNumber,
   formatPercent,
   formatMultiple,
+  bookingNote,
   funnelCoherence,
   DASH,
 } from "@/lib/metrics/compute";
@@ -386,11 +387,7 @@ export function renderSection(id: SectionId, ctx: SectionContext) {
              * renderer rather than as the finding it is. The Reports tab carries
              * the full explanation; this is the one line that fits here.
              */
-            footnote={
-              !funnelCoherence(current.funnel).leadsRecorded
-                ? "more appts than leads recorded"
-                : `${formatPercent(current.derived.bookPct, 1)} of leads`
-            }
+            footnote={bookingNote(current.funnel, current.derived.bookPct)}
           />
         )}
         {crmKpi("showed") && (
@@ -404,7 +401,10 @@ export function renderSection(id: SectionId, ctx: SectionContext) {
             change={deltas.showed}
             // Same rule, the other break: wins downstream of zero recorded shows.
             footnote={
-              !funnelCoherence(current.funnel).showsRecorded
+              !funnelCoherence(current.funnel).showsRecorded ||
+              // Nothing is mapped to Showed and nobody was recorded: "0.0% of
+              // appts" would read as nobody turning up.
+              (current.funnel.showed === 0 && data.mappedStages?.includes("showed") === false)
                 ? "attendance not recorded"
                 : `${formatPercent(current.derived.showPct, 1)} of appts`
             }

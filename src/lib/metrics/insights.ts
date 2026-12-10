@@ -70,12 +70,23 @@ function tone(metric: string, delta: number): Insight["tone"] {
   return changeSentiment(metric, delta);
 }
 
+/**
+ * Whether the CRM counts anything for this client: connected, with at least one
+ * pipeline stage mapped. Otherwise its leads and deals are unknown, not zero.
+ * Absent fields mean yes, as for every client loaded before they existed.
+ */
+export function crmCounts(d: Pick<DashboardData, "client" | "mappedStages">): boolean {
+  return d.client?.crmConnected !== false && !(d.mappedStages && d.mappedStages.length === 0);
+}
+
 export function buildInsights(d: DashboardData): Insight[] {
   const out: Insight[] = [];
   const used = new Set<string>();
   const D = d.deltas;
   const cur = d.current;
   const prev = d.previous;
+  // With no CRM counting, its counts are unknown, not zero: the platform's own speak.
+  const crm = crmCounts(d);
 
   // Percentage-point views of the deltas actually used in prose below.
   const leads = points(D.new_lead);
@@ -92,7 +103,7 @@ export function buildInsights(d: DashboardData): Insight[] {
   const spendVolume =
     Math.min(cur.ads.spend, prev.ads.spend) >= MIN_SPEND;
 
-  const leadVolume = countVolume(cur.funnel.new_lead, prev.funnel.new_lead);
+  const leadVolume = crm && countVolume(cur.funnel.new_lead, prev.funnel.new_lead);
   // Cost per lead is a ratio of spend to leads — it needs both to be substantial.
   const cplVolume = leadVolume && spendVolume;
 
@@ -151,6 +162,13 @@ export function buildInsights(d: DashboardData): Insight[] {
       delta: D.showed,
       hasVolume: countVolume(cur.funnel.showed, prev.funnel.showed),
     },
+    {
+      key: "results",
+      label: d.results?.type?.label ?? "Results",
+      delta: D.results,
+      hasVolume:
+        !crm && Boolean(d.results?.type) && countVolume(d.results.count, d.results.previousCount ?? 0),
+    },
     { key: "spend", label: "Ad spend", delta: D.spend, hasVolume: spendVolume },
     {
       key: "revenue",
@@ -172,7 +190,8 @@ export function buildInsights(d: DashboardData): Insight[] {
   for (const c of candidates) {
     if (out.length >= 2) break;
     out.push({
-      tone: tone(c.key, c.delta!),
+      // More of the platform's results is better, whatever kind they are.
+      tone: c.key === "results" ? changeSentiment(c.key, c.delta, "higher-better") : tone(c.key, c.delta!),
       text: `${c.label} ${c.delta! > 0 ? "up" : "down"} ${pct(c.delta!)} vs the previous period.`,
     });
     used.add(c.key);
@@ -192,7 +211,9 @@ export function buildInsights(d: DashboardData): Insight[] {
       thin
         ? {
             tone: "neutral",
-            text: `Too little activity this period to call a trend — ${cur.funnel.new_lead} leads vs ${prev.funnel.new_lead} previously.`,
+            text: crm
+              ? `Too little activity this period to call a trend — ${cur.funnel.new_lead} leads vs ${prev.funnel.new_lead} previously.`
+              : "Too little activity this period to call a trend.",
           }
         : {
             tone: "neutral",

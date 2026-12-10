@@ -227,11 +227,20 @@ export function buildForecast(
     daysInMonth: number;
     /** ISO weekday for each remaining day, today first. */
     remainingDows: readonly number[];
+    /**
+     * Where spend stops being whole, when that is before today: yesterday, for
+     * a US client until the morning's sync. Leads need no such line — the CRM
+     * sends them as they happen. `remainingSpendDows` then runs from that day.
+     */
+    spendTodayKey?: string;
+    remainingSpendDows?: readonly number[];
     /** Same metrics over the whole prior month, for context. */
     previous?: { spend: number; leads: number } | null;
   },
 ): ForecastReport {
   const { monthKey, todayKey, daysInMonth, remainingDows } = opts;
+  const spendTodayKey = opts.spendTodayKey ?? todayKey;
+  const remainingSpendDows = opts.remainingSpendDows ?? remainingDows;
 
   /*
    * Complete days only — strictly before today. See the header: today is in
@@ -241,6 +250,7 @@ export function buildForecast(
   const complete = days
     .filter((d) => d.dateKey < todayKey)
     .sort((a, b) => a.dateKey.localeCompare(b.dateKey));
+  const spendComplete = complete.filter((d) => d.dateKey < spendTodayKey);
 
   const base = {
     monthKey,
@@ -264,17 +274,18 @@ export function buildForecast(
   if (complete.length === 0) {
     return { ...base, verdict: "no_data" };
   }
-  if (complete.length < MIN_COMPLETE_DAYS) {
+  if (spendComplete.length < MIN_COMPLETE_DAYS) {
     return { ...base, verdict: "too_early" };
   }
 
-  const spendIdx = weekdayIndices(complete, (d) => d.spend);
+  const spendIdx = weekdayIndices(spendComplete, (d) => d.spend);
   const leadIdx = weekdayIndices(complete, (d) => d.leads);
 
-  const spend = projectOne(complete, remainingDows, (d) => d.spend, spendIdx);
+  const spend = projectOne(spendComplete, remainingSpendDows, (d) => d.spend, spendIdx);
   const leads = projectOne(complete, remainingDows, (d) => d.leads, leadIdx);
 
-  const observedSpend = complete.reduce((a, d) => a + d.spend, 0);
+  const observedSpend = spendComplete.reduce((a, d) => a + d.spend, 0);
+  const pricedLeads = spendComplete.reduce((a, d) => a + d.leads, 0);
   const observedLeads = complete.reduce((a, d) => a + d.leads, 0);
 
   const metrics: ForecastMetric[] = [
@@ -310,6 +321,8 @@ export function buildForecast(
     weekdayWeighted: spendIdx !== null || leadIdx !== null,
     metrics,
     projectedCpl: leads.projected > 0 ? spend.projected / leads.projected : null,
-    observedCpl: observedLeads > 0 ? observedSpend / observedLeads : null,
+    // Over the days both are whole for: yesterday's leads against spend that
+    // stops a day earlier would read cheaper than they were.
+    observedCpl: pricedLeads > 0 ? observedSpend / pricedLeads : null,
   };
 }

@@ -199,3 +199,28 @@ describe("buildInsights — the volume gate", () => {
     expect(out.length).toBeLessThanOrEqual(2);
   });
 });
+
+describe("buildInsights — no CRM connected", () => {
+  /*
+   * With no GoHighLevel every CRM count is 0 in the data, and the headline
+   * read "0 leads vs 0 previously" beside the platform's own 224 (10 Dec 2026).
+   */
+  const none = period({}, { spend: 4400 });
+  const withResults = (count: number, previousCount: number) =>
+    ({
+      ...data(none, none, { results: (count - previousCount) / previousCount }),
+      client: { crmConnected: false },
+      results: { type: { label: "Leads" }, count, previousCount },
+    }) as unknown as DashboardData;
+
+  it("speaks from the platform's own results", () => {
+    const [first] = buildInsights(withResults(224, 180));
+    expect(first.text).toBe("Leads up 24% vs the previous period.");
+    expect(first.tone).toBe("good");
+  });
+
+  it("🔴 never counts leads it cannot know", () => {
+    const thin = { ...withResults(3, 2), current: period({}, { spend: 10 }), previous: period({}, { spend: 10 }) } as DashboardData;
+    for (const i of buildInsights(thin)) expect(i.text).not.toMatch(/\b0 leads\b/);
+  });
+});

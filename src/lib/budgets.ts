@@ -11,6 +11,7 @@ import {
 } from "@/lib/dates";
 import {
   getAdTotals,
+  yesterdayStillLoading,
   getGoogleAccountSummary,
   getMonthlySpend,
   getTiktokCurrencies,
@@ -123,6 +124,11 @@ export async function deleteBudget(
 
 export interface MonthPacing extends Pacing {
   monthKey: string;
+  /**
+   * True while yesterday's spend is still loading, so the pace stops at the day
+   * before. Absent means yesterday is in.
+   */
+  yesterdayLoading?: boolean;
   /**
    * The currency the budget and the spend are both in.
    *
@@ -259,10 +265,22 @@ export async function loadPacing(
    * range returns 0 and would be indistinguishable from a real "spent nothing".
    */
   const todayKeyInMonth = `${month}-${String(shape.dayOfMonth).padStart(2, "0")}`;
-  const throughKey =
+  const yesterday =
     shape.dayOfMonth > shape.daysInMonth
       ? shape.endKey
       : shiftDateKey(todayKeyInMonth, -1);
+  /*
+   * 🔴 Yesterday is whole only once a full sync has read it after it ended.
+   *
+   * For a US client that is the next morning, so until then yesterday holds
+   * half a day's spend. Counted as a whole day it dragged the run rate down and
+   * read as underspending until the sync came in. The pace then stops a day
+   * earlier, with the spend that goes with it. A sync further behind than that
+   * is a broken pipe, which `pipeState` already withholds the verdict for.
+   */
+  const yesterdayLoading =
+    isCurrentMonth && yesterday >= shape.startKey && (await yesterdayStillLoading(client.id, tz, platform));
+  const throughKey = yesterdayLoading ? shiftDateKey(yesterday, -1) : yesterday;
 
   const [toDate, throughYesterday, forecast, currency, pipeState] = await Promise.all([
     getAdTotals(client.id, shape, undefined, platform),
@@ -306,10 +324,12 @@ export async function loadPacing(
     spendThroughYesterday: throughYesterday.spend,
     daysInMonth: shape.daysInMonth,
     dayOfMonth: shape.dayOfMonth,
+    completeDays: yesterdayLoading ? shape.dayOfMonth - 2 : undefined,
   });
 
   return {
     ...pacing,
+    yesterdayLoading,
     monthKey: month,
     currency,
     isCurrentMonth,

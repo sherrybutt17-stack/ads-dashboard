@@ -14,7 +14,7 @@ import { verifyFigures } from "../verify";
 import { NO_USAGE, addUsage, type TokenUsage } from "../usage";
 import { askModels, createOpenAI, usageOfResponse } from "../openai";
 import { askSystemPrompt } from "./prompt";
-import { askTools, figuresInText, isZeroMoney, runTool, type ToolContext, type ToolResult } from "./tools";
+import { TOOL_CALCULATE, askTools, figuresInText, isZeroMoney, runTool, type ToolContext, type ToolResult } from "./tools";
 import type { AskFlag, AskSource, AskStatus, AskTier } from "./shared";
 
 /**
@@ -42,7 +42,8 @@ import type { AskFlag, AskSource, AskStatus, AskTier } from "./shared";
  * as "not counted".
  */
 
-const MAX_ROUNDS = 6;
+/** Lookups, a calculation, the answer and one correction — with room for a second lookup. */
+const MAX_ROUNDS = 8;
 
 /** Stop starting new model calls after this long, so the route finishes inside its own limit. */
 const DEADLINE_MS = 100_000;
@@ -71,7 +72,7 @@ const ANSWER_FORMAT: ResponseFormatTextJSONSchemaConfig = {
       answer: {
         type: "string",
         description:
-          "The reply in plain English. Short markdown bullets are allowed; no headings, no sign-off.",
+          "The reply, in the language of the question. Short bullets, **bold** for a key figure and one small table are allowed; no headings, no links, no sign-off.",
       },
     },
     required: ["outcome", "answer"],
@@ -187,13 +188,23 @@ export async function answerQuestion(opts: {
   const openai = opts.openai ?? createOpenAI({ timeoutMs: CALL_TIMEOUT_MS, maxRetries: 0 });
   let retried = false;
 
-  const ctx: ToolContext = { client: opts.client, platforms: opts.platforms, now };
+  // Figures the person wrote are theirs to have repeated back.
+  const allowed: AllowedFigure[] = figuresInText(opts.question, { label: "the question" });
+  const ctx: ToolContext = {
+    client: opts.client,
+    platforms: opts.platforms,
+    now,
+    // The calculator may use any figure returned so far — and nothing else.
+    figures: () => allowed,
+    cache: new Map(),
+    currencies: new Set(),
+  };
   const tools: FunctionTool[] = askTools(opts.platforms).map((t) => ({
     type: "function",
     name: t.name,
     description: t.description,
     parameters: t.parameters,
-    // Arguments always match the schema: a platform from the list, a period string.
+    // Arguments always match the schema: a platform from the list, a period string, an enum.
     strict: true,
   }));
   const instructions = askSystemPrompt({
@@ -210,8 +221,6 @@ export async function answerQuestion(opts: {
   ];
   const maxOutput = opts.tier === "full" ? 16_000 : 6_000;
 
-  // Figures the person wrote are theirs to have repeated back.
-  const allowed: AllowedFigure[] = figuresInText(opts.question, { label: "the question" });
   const sources: AskSource[] = [];
   const seenSources = new Set<string>();
   // One lookup per distinct call, even when the model asks twice.
@@ -347,9 +356,16 @@ export async function answerQuestion(opts: {
           } catch {
             // A malformed call gets the tool's own "give a platform" reply.
           }
+          /*
+           * One lookup per distinct call — except a calculation, whose answer
+           * depends on the figures returned so far: one refused before a
+           * lookup must be tried again after it.
+           */
           const key = `${use.name}:${JSON.stringify(args)}`;
-          if (!results.has(key)) results.set(key, runTool(use.name, args, ctx));
-          const result = await results.get(key)!;
+          const result =
+            use.name === TOOL_CALCULATE
+              ? await runTool(use.name, args, ctx)
+              : await (results.get(key) ?? results.set(key, runTool(use.name, args, ctx)).get(key)!);
           allowed.push(...result.figures);
           if (result.noAdData) noAdData = true;
           if (result.source) {
@@ -416,7 +432,7 @@ export async function answerQuestion(opts: {
       role: "user",
       content: `These figures in your answer do not appear in the tool results: ${attempt.flagged
         .map((f) => f.token)
-        .join(", ")}. Rewrite the answer using only figures the tools returned. If a sentence needs a number you do not have, drop the sentence.`,
+        .join(", ")}. Rewrite the answer using only figures the tools returned; work out any sum, difference, average or percentage with calculate. If a sentence needs a number you cannot get that way, drop the sentence.`,
     });
   }
 

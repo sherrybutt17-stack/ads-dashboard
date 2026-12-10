@@ -41,6 +41,9 @@ import {
   OPP_STAGE_NAME,
   OPP_STAGE_ORDER,
   SHARE_CALL_FILTER,
+  FROM_AD,
+  leadArrivals,
+  leadLedger,
 } from "./ledger";
 import { benchmarkSegment, type SegmentBenchmark } from "./benchmark";
 import type { CreativeTotals } from "./creative";
@@ -59,7 +62,7 @@ import {
   SPEND_BASELINE_DAYS,
   type TrendAnnotation,
 } from "./annotations";
-import { toDateKey, type DateWindow } from "@/lib/dates";
+import { shiftDateKey, toDateKey, todayKey, windowFromKeys, type DateWindow } from "@/lib/dates";
 
 export interface PeriodMetrics {
   label: string;
@@ -419,10 +422,12 @@ export async function getFunnelCounts(
     clauses.push(sql`${campaignIdColumn(platform)} = ANY(${campaignIds})`);
   }
 
+  // Ad leads whose card skipped New lead arrive as New lead rows of their own.
+  const ledger = leadLedger(clientId, window, paid);
   const rows = await db.execute<{ stage: string; count: number }>(sql`
     SELECT st.to_canonical AS stage,
            COUNT(DISTINCT st.opportunity_id)::int AS count
-    FROM ${FUNNEL_TRANSITIONS} st
+    FROM ${ledger} st
     ${needsJoin ? sql`JOIN contacts c ON c.id = st.contact_id` : sql``}
     WHERE ${sql.join(clauses, sql` AND `)}
     GROUP BY st.to_canonical
@@ -455,7 +460,7 @@ export async function getFunnelCounts(
    */
   out.new_lead_qualified =
     out.disqualified > 0
-      ? await countQualifiedLeads(clauses, needsJoin)
+      ? await countQualifiedLeads(ledger, clauses, needsJoin)
       : out.new_lead;
 
   return out;
@@ -470,12 +475,13 @@ export async function getFunnelCounts(
  * the raw count would produce a ratio between two different populations.
  */
 async function countQualifiedLeads(
+  ledger: SQL,
   clauses: SQL[],
   needsJoin: boolean,
 ): Promise<number> {
   const rows = await db.execute<{ count: number }>(sql`
     SELECT COUNT(DISTINCT st.opportunity_id)::int AS count
-    FROM ${FUNNEL_TRANSITIONS} st
+    FROM ${ledger} st
     ${needsJoin ? sql`JOIN contacts c ON c.id = st.contact_id` : sql``}
     WHERE ${sql.join(clauses, sql` AND `)}
       AND st.to_canonical = 'new_lead'
@@ -619,6 +625,150 @@ export async function getProvisionalCoverage(
     provisionalRows: Number(r?.provisional ?? 0),
     since: r?.since ?? null,
   };
+}
+
+/** What the full syncs on record say about a window's days — see `getSyncCoverage`. */
+export interface SyncCoverage {
+  /** Days of the window a full sync read after they had ended. */
+  days: Set<string>;
+  /**
+   * The latest finished day any full sync has read whole, in the window or
+   * after it. Days later than this are still filling in, or behind.
+   */
+  through: string;
+}
+
+/**
+ * Which finished days the ad platform has actually been asked about.
+ *
+ * Platforms return no rows for a day with no delivery, so `getAdDataDays`
+ * alone cannot tell a quiet Sunday from a failed job — and for a US client,
+ * yesterday's rows are half a day until the morning's sync, which read as
+ * "spend fell" (10 Dec 2026). A full pull that started after a day ended and
+ * covered it settles both: what the platform had is what we hold.
+ *
+ * Counts the pulls that log the dates they covered — the nightly run and the
+ * manual "Sync now" (`<platform>_daily`, as Meta's and Google's backfills log
+ * per chunk). The intraday refresh reads today alone, so it never reads a
+ * finished day. A run that wrote nothing still read the account — one paused
+ * for a month returns no rows at all — unless it read no account, or a TikTok
+ * account whose token is gone, which its sync logs as a success.
+ *
+ * Null when no such pull is on record: nothing can be said either way, and
+ * callers keep their older, more doubtful reading.
+ */
+export async function getSyncCoverage(
+  clientId: string,
+  window: DateWindow,
+  tz: string,
+  platform: AdPlatform = "meta",
+): Promise<SyncCoverage | null> {
+  const rows = await db.execute<SyncRunRow>(sql`
+    SELECT sr.started_at, sr.meta->>'since' AS since, sr.meta->>'until' AS until
+      FROM sync_runs sr
+     WHERE sr.client_id = ${clientId}
+       AND sr.started_at >= ${window.startUtc}
+       AND sr.kind::text IN (${`${platform}_daily`}, ${`${platform}_backfill`})
+       AND ${RUN_READ_ITS_DATES}
+  `);
+
+  const days = new Set<string>();
+  let through: string | null = null;
+  for (const r of resultRows<SyncRunRow>(rows)) {
+    const last = lastDayRead(r, tz);
+    if (last === null) continue;
+    if (through === null || last > through) through = last;
+    const from = r.since > window.startKey ? r.since : window.startKey;
+    const to = last < window.endKey ? last : window.endKey;
+    for (let k = from; k <= to; k = shiftDateKey(k, 1)) days.add(k);
+  }
+  return through === null ? null : { days, through };
+}
+
+type SyncRunRow = { started_at: Date | string; since: string; until: string };
+
+/** `sync_runs sr` that read the account for the dates it logged — see `getSyncCoverage`. */
+const RUN_READ_ITS_DATES: SQL = sql`(
+  sr.status::text = 'success'
+  AND sr.meta->>'since' ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+  AND sr.meta->>'until' ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+  AND (
+    sr.rows_written > 0
+    OR (
+      COALESCE(sr.meta->>'accounts', '1') <> '0'
+      AND NOT (
+        sr.kind::text LIKE 'tiktok%'
+        AND EXISTS (
+          SELECT 1 FROM tiktok_ad_accounts ta
+           WHERE ta.client_id = sr.client_id AND ta.status <> 'removed' AND ta.access_token_encrypted IS NULL
+        )
+      )
+    )
+  )
+)`;
+
+/** The last finished day a run read whole: over before it started, and in its window. */
+function lastDayRead(r: SyncRunRow, tz: string): string | null {
+  const finished = shiftDateKey(toDateKey(new Date(r.started_at), tz), -1);
+  const last = r.until < finished ? r.until : finished;
+  return last < r.since ? null : last;
+}
+
+/**
+ * Yesterday's ad data is still half a day: the last full sync read the day
+ * before it, and this morning's hasn't come yet. Until it has, yesterday's
+ * spend must not count as a whole day's. False when it can't be told.
+ */
+export async function yesterdayStillLoading(
+  clientId: string,
+  tz: string,
+  platform: AdPlatform = "meta",
+  now: Date = new Date(),
+): Promise<boolean> {
+  const yesterday = shiftDateKey(todayKey(tz, now), -1);
+  const window = windowFromKeys(shiftDateKey(yesterday, -6), yesterday, tz);
+  const coverage = await getSyncCoverage(clientId, window, tz, platform).catch(() => null);
+  return coverage?.through === shiftDateKey(yesterday, -1);
+}
+
+/**
+ * `yesterdayStillLoading` for a whole book, in one query: the
+ * `client:platform` pairs still waiting for this morning's sync. The agency
+ * panel and the client's own page must not disagree about a half-loaded day.
+ */
+export async function yesterdaysStillLoading(
+  clients: readonly { id: string; timezone: string }[],
+  now: Date = new Date(),
+): Promise<Set<string>> {
+  if (clients.length === 0) return new Set();
+  const tzOf = new Map(clients.map((c) => [c.id, c.timezone]));
+  const ids = sql.join(clients.map((c) => sql`${c.id}::uuid`), sql`, `);
+  // A week and a day back reaches yesterday's predecessor in every timezone.
+  const since = new Date(now.getTime() - 8 * 86_400_000);
+  const rows = await db.execute<SyncRunRow & { client_id: string; kind: string }>(sql`
+    SELECT sr.client_id, sr.kind::text AS kind, sr.started_at,
+           sr.meta->>'since' AS since, sr.meta->>'until' AS until
+      FROM sync_runs sr
+     WHERE sr.client_id IN (${ids})
+       AND sr.started_at >= ${since}
+       AND sr.kind::text IN ('meta_daily', 'meta_backfill', 'google_daily', 'google_backfill', 'tiktok_daily', 'tiktok_backfill')
+       AND ${RUN_READ_ITS_DATES}
+  `);
+
+  const through = new Map<string, string>();
+  for (const r of resultRows<SyncRunRow & { client_id: string; kind: string }>(rows)) {
+    const tz = tzOf.get(r.client_id);
+    const last = tz ? lastDayRead(r, tz) : null;
+    const key = `${r.client_id}:${r.kind.split("_")[0]}`;
+    const held = through.get(key);
+    if (last !== null && (held === undefined || last > held)) through.set(key, last);
+  }
+  const out = new Set<string>();
+  for (const [key, last] of through) {
+    const tz = tzOf.get(key.split(":")[0])!;
+    if (last === shiftDateKey(todayKey(tz, now), -2)) out.add(key);
+  }
+  return out;
 }
 
 /**
@@ -858,6 +1008,118 @@ export async function getAdDataExtent(
 }
 
 /**
+ * The rows whose spend says whether something is still running: Meta's
+ * campaign or ad rows (never both — they describe the same money twice),
+ * Google's and TikTok's campaign rows, and TikTok's ad rows keyed by the
+ * asset they show, as its creative grid is.
+ */
+function spendRows(platform: AdPlatform, level: "campaign" | "ad"): { from: SQL; id: SQL } | null {
+  if (platform === "meta") {
+    return level === "campaign"
+      ? { from: sql`fb_daily_metrics m WHERE m.level = 'campaign' AND`, id: sql`m.meta_campaign_id` }
+      : { from: sql`fb_daily_metrics m WHERE m.level = 'ad' AND`, id: sql`m.meta_ad_id` };
+  }
+  if (platform === "google") {
+    return level === "campaign" ? { from: sql`google_daily_metrics m WHERE`, id: sql`m.google_campaign_id` } : null;
+  }
+  return level === "campaign"
+    ? { from: sql`tiktok_daily_metrics m WHERE`, id: sql`m.tiktok_campaign_id` }
+    : { from: sql`tiktok_ad_daily_metrics m WHERE`, id: sql`m.creative_key` };
+}
+
+/** When something last spent, and how often it spends — see `getLastSpendDays`. */
+export interface SpendRecency {
+  /** The last day it spent anything, `YYYY-MM-DD`. */
+  last: string;
+  /** Days it spent anything in the last 60. */
+  days: number;
+  /** Its first day of spend in the last 60, or null when it spent none. */
+  first: string | null;
+}
+
+/**
+ * The last day each campaign or ad spent anything — what "is it still
+ * running?" is answered from — and how many of the last 60 days it spent on.
+ *
+ * Spend, not the platform's on/off setting: a campaign switched on whose ad
+ * sets are all off, or whose budget ran out, spends nothing, and Meta's stored
+ * `status` is the ad's own switch, blind to its campaign's. The last day money
+ * moved is the one fact every platform reports the same way.
+ *
+ * How often matters as much as when: a pay-per-lead campaign (Google's Local
+ * Services ads) is charged only on the days a lead comes in, so three quiet
+ * days are its normal, not a pause. Pass `ids` to ask about just those (ad
+ * level is large); omit it for every campaign.
+ */
+export async function getLastSpendDays(
+  clientId: string,
+  platform: AdPlatform,
+  level: "campaign" | "ad",
+  ids?: readonly string[],
+): Promise<Map<string, SpendRecency>> {
+  const rows = spendRows(platform, level);
+  const out = new Map<string, SpendRecency>();
+  if (!rows || (ids && ids.length === 0)) return out;
+  const only = ids
+    ? sql`AND ${rows.id} IN (${sql.join(ids.map((id) => sql`${id}`), sql`, `)})`
+    : sql``;
+  const res = await db.execute(sql`
+    SELECT ${rows.id} AS id, MAX(m.date)::text AS last,
+           COUNT(DISTINCT m.date) FILTER (WHERE m.date >= CURRENT_DATE - 60)::int AS days,
+           (MIN(m.date) FILTER (WHERE m.date >= CURRENT_DATE - 60))::text AS first
+      FROM ${rows.from} m.client_id = ${clientId} AND m.spend > 0 ${only}
+     GROUP BY ${rows.id}
+  `);
+  for (const r of resultRows<{ id: string; last: string | null; days: number | string | null; first: string | null }>(res)) {
+    if (r.id && r.last) out.set(r.id, { last: r.last, days: Number(r.days) || 0, first: r.first ?? null });
+  }
+  return out;
+}
+
+/** The latest day this platform spent anything for the client, and how much that day. */
+export async function getLastSpendDay(
+  clientId: string,
+  platform: AdPlatform,
+): Promise<{ dateKey: string; spend: number } | null> {
+  const rows = spendRows(platform, "campaign")!;
+  const res = await db.execute(sql`
+    WITH last AS (
+      SELECT MAX(m.date) AS d FROM ${rows.from} m.client_id = ${clientId} AND m.spend > 0
+    )
+    SELECT (SELECT d FROM last)::text AS last,
+           (SELECT COALESCE(SUM(m.spend), 0) FROM ${rows.from} m.client_id = ${clientId} AND m.date = (SELECT d FROM last))::float AS spend
+  `);
+  const r = resultRows<{ last: string | null; spend: number | string | null }>(res)[0];
+  return r?.last ? { dateKey: r.last, spend: Number(r.spend) || 0 } : null;
+}
+
+/**
+ * The newest FULL pull of this platform's figures that has finished, and how
+ * it ended — the kinds in `FULL_SYNC_KINDS` (`pipe-status.ts`), as the health
+ * checklist reads them. Never `*_intraday`: that refresh fires on any page
+ * view, so a failed one read as "the latest sync failed" over a healthy
+ * nightly, and a good one hid a failed nightly. Never a run still going.
+ */
+export async function getLastSyncAttempt(
+  clientId: string,
+  platform: AdPlatform,
+): Promise<{ status: "running" | "success" | "failed"; startedAt: Date } | null> {
+  const res = await db.execute(sql`
+    SELECT sr.status::text AS status, sr.started_at
+      FROM sync_runs sr
+     WHERE sr.client_id = ${clientId}
+       AND sr.kind::text IN (${`${platform}_daily`}, ${`${platform}_backfill`})
+       AND sr.status::text <> 'running'
+     ORDER BY sr.started_at DESC
+     LIMIT 1
+  `);
+  const r = resultRows<{ status: string; started_at: Date | string }>(res)[0];
+  if (!r) return null;
+  const status = r.status === "failed" || r.status === "running" ? r.status : "success";
+  return { status, startedAt: new Date(r.started_at) };
+}
+
+/**
  * Reach for an exact period, from the separately-queried cache.
  *
  * Returns null when we have not queried that precise window — better an honest
@@ -1080,7 +1342,7 @@ export async function getDailySeries(
         SELECT to_char((st.changed_at AT TIME ZONE ${tz})::date, 'YYYY-MM-DD') AS "dateKey",
                st.to_canonical AS stage,
                COUNT(DISTINCT st.opportunity_id)::int AS count
-        FROM ${FUNNEL_TRANSITIONS} st
+        FROM ${leadLedger(clientId, window, paid)} st
         ${paid ? sql`JOIN contacts c ON c.id = st.contact_id` : sql``}
         WHERE ${sql.join(clauses, sql` AND `)}
         GROUP BY 1, 2
@@ -1237,7 +1499,7 @@ export async function getLeadsByCampaign(
     sql`
       SELECT ${col} AS campaign_id,
              COUNT(DISTINCT st.opportunity_id)::int AS count
-      FROM ${FUNNEL_TRANSITIONS} st
+      FROM ${leadLedger(clientId, window, paid)} st
       JOIN contacts c ON c.id = st.contact_id
       WHERE ${sql.join(clauses, sql` AND `)}
       GROUP BY ${col}
@@ -1295,7 +1557,7 @@ export async function getFunnelByCampaign(
     SELECT ${col} AS campaign_id,
            st.to_canonical AS stage,
            COUNT(DISTINCT st.opportunity_id)::int AS count
-    FROM ${FUNNEL_TRANSITIONS} st
+    FROM ${leadLedger(clientId, window, paid)} st
     JOIN contacts c ON c.id = st.contact_id
     WHERE ${sql.join(clauses, sql` AND `)}
     GROUP BY ${col}, st.to_canonical
@@ -1437,7 +1699,7 @@ export async function getFunnelByAd(
     SELECT c.meta_ad_id AS ad_id,
            st.to_canonical AS stage,
            COUNT(DISTINCT st.opportunity_id)::int AS count
-    FROM ${FUNNEL_TRANSITIONS} st
+    FROM ${leadLedger(clientId, window, paid)} st
     JOIN contacts c ON c.id = st.contact_id
     WHERE ${sql.join(clauses, sql` AND `)}
     GROUP BY c.meta_ad_id, st.to_canonical
@@ -1482,7 +1744,7 @@ export async function getFunnelByAdset(
            c.meta_adset_id AS adset_id,
            st.to_canonical AS stage,
            COUNT(DISTINCT st.opportunity_id)::int AS count
-    FROM ${FUNNEL_TRANSITIONS} st
+    FROM ${leadLedger(clientId, window, paid)} st
     JOIN contacts c ON c.id = st.contact_id
     WHERE ${sql.join(clauses, sql` AND `)}
     GROUP BY c.meta_campaign_id, c.meta_adset_id, st.to_canonical
@@ -1899,6 +2161,9 @@ export async function getLeadAttributionBreakdown(
 ): Promise<{ total: number; attributed: number; tagged: number; paid: number }> {
   const tag = filter.tag.trim().toLowerCase();
   const paid = platformLeadPredicate(platform, filter);
+  // The total is every lead in the CRM, so every ad lead booked past New lead
+  // arrives in it, whichever platform this tab is about; `paid` narrows below.
+  const anyAdLead = paid ? sql`(${paid} OR ${FROM_AD})` : null;
   const attributedExpr =
     platform === "google"
       ? sql`(c.google_campaign_id IS NOT NULL OR c.gclid IS NOT NULL)`
@@ -1920,7 +2185,7 @@ export async function getLeadAttributionBreakdown(
         WHERE c.tags @> ARRAY[${tag}]::text[])::int AS tagged,
       COUNT(DISTINCT st.opportunity_id) FILTER (
         WHERE ${paid ?? sql`TRUE`})::int AS paid
-    FROM ${FUNNEL_TRANSITIONS} st
+    FROM ${leadLedger(clientId, window, anyAdLead)} st
     LEFT JOIN contacts c ON c.id = st.contact_id
     WHERE st.client_id = ${clientId}
       AND st.to_canonical = 'new_lead'
@@ -1976,7 +2241,7 @@ export async function getLeadArrivalHeatmap(
       extract(dow  from (st.changed_at AT TIME ZONE ${tz}))::int AS dow,
       extract(hour from (st.changed_at AT TIME ZONE ${tz}))::int AS hour,
       COUNT(DISTINCT st.opportunity_id)::int AS count
-    FROM ${FUNNEL_TRANSITIONS} st
+    FROM ${leadLedger(clientId, window, paid)} st
     ${paid ? sql`JOIN contacts c ON c.id = st.contact_id` : sql``}
     WHERE st.client_id = ${clientId}
       AND st.to_canonical = 'new_lead'
@@ -3219,18 +3484,31 @@ export async function getBookAggregates(
       stage: string;
       count: number;
     }>(sql`
-      WITH ${w}
-      SELECT w.client_id, w.bucket, st.to_canonical AS stage,
-             COUNT(DISTINCT st.opportunity_id)::int AS count
-      FROM w
-      JOIN ${FUNNEL_TRANSITIONS} st
-        ON st.client_id = w.client_id
-       AND st.changed_at >= w.start_utc
-       AND st.changed_at <  w.end_utc
-       AND st.to_canonical IS NOT NULL
-      LEFT JOIN contacts c ON c.id = st.contact_id
-      WHERE ${paid}
-      GROUP BY w.client_id, w.bucket, st.to_canonical
+      WITH ${w},
+      counted AS (
+        SELECT w.client_id, w.bucket, st.to_canonical::text AS stage, st.opportunity_id
+        FROM w
+        JOIN ${FUNNEL_TRANSITIONS} st
+          ON st.client_id = w.client_id
+         AND st.changed_at >= w.start_utc
+         AND st.changed_at <  w.end_utc
+         AND st.to_canonical IS NOT NULL
+        LEFT JOIN contacts c ON c.id = st.contact_id
+        WHERE ${paid}
+        UNION ALL
+        -- Ad leads whose card skipped New lead, as getFunnelCounts counts them.
+        SELECT w.client_id, w.bucket, 'new_lead', arr.opportunity_id
+        FROM w
+        CROSS JOIN LATERAL (${leadArrivals({
+          clientId: sql`w.client_id`,
+          startUtc: sql`w.start_utc`,
+          endUtc: sql`w.end_utc`,
+          paid: sql`CASE WHEN w.lead_mode = 'all' THEN ${FROM_AD} ELSE ${paid} END`,
+        })}) arr
+      )
+      SELECT client_id, bucket, stage, COUNT(DISTINCT opportunity_id)::int AS count
+      FROM counted
+      GROUP BY client_id, bucket, stage
     `),
 
     db.execute<{

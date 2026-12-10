@@ -1,12 +1,17 @@
 import type { DashboardData } from "@/lib/metrics/dashboard";
-import type { Insight } from "@/lib/metrics/insights";
+import { crmCounts, type Insight } from "@/lib/metrics/insights";
+import type { CanonicalStage } from "@/lib/stages";
 import { PLATFORM_LABEL, type AdPlatform } from "@/lib/platforms";
+import { dayLabel } from "@/lib/dates";
+import { formatResultCount } from "@/lib/metrics/results";
 import {
+  div,
   formatCurrency,
   formatNumber,
   formatPercent,
   formatMultiple,
   formatChange,
+  funnelCoherence,
   DASH,
 } from "@/lib/metrics/compute";
 
@@ -53,6 +58,11 @@ export interface AllowedFigure {
   kind: FigureKind;
   /** What it is, for the flag message when something close-but-wrong appears. */
   label: string;
+  /**
+   * The currency a money figure is in, where the lookup knows it — so Ask's
+   * calculator never adds a USD spend to a CAD one.
+   */
+  currency?: string;
 }
 
 export interface BriefFact {
@@ -130,11 +140,57 @@ const BRIEF_PLATFORM_LABEL: Record<AdPlatform, string> = {
   tiktok: "TikTok Ads",
 };
 
+/**
+ * Nothing in the CRM is counted: none is connected, or one is but no pipeline
+ * stage is mapped yet. Its counts are then unknown, not zero.
+ */
+function noCrm(data: DashboardData): boolean {
+  return !crmCounts(data);
+}
+
+/** Why the CRM counts nothing, in the words the brief uses. */
+function whyNoCrm(data: DashboardData): string {
+  return data.client.crmConnected === false
+    ? "no CRM is connected"
+    : "the CRM is connected but no pipeline stage is mapped yet";
+}
+
+/**
+ * Something in the CRM is mapped to this stage, or people were recorded in it
+ * while something was. Absent means everything is. Leads are counted even
+ * without a New lead stage: ad leads whose card skips it arrive there.
+ */
+export function tracked(data: DashboardData, stage: CanonicalStage): boolean {
+  return (
+    stage === "new_lead" ||
+    !data.mappedStages ||
+    data.mappedStages.includes(stage) ||
+    (data.current.funnel[stage] ?? 0) > 0
+  );
+}
+
+/**
+ * What the platform itself counted, said as its own figure and never as the
+ * CRM's — "15 leads, as Facebook / Meta counts them" beside "16 leads".
+ *
+ * The same number as the dashboard's Results tile. Meta also counts every kind
+ * of lead together, which the tile's one type does not; it is given when it
+ * says something more, and reaches back further than results were collected.
+ */
+function platformCounts(data: DashboardData): string | null {
+  const r = data.results;
+  if (r?.type && r.count > 0) return `${formatResultCount(r.count, r.type)} ${r.type.label.toLowerCase()}`;
+  const leads = data.platform === "meta" ? data.current.ads.fbLeads : 0;
+  return leads > 0 ? `${formatNumber(leads)} leads` : null;
+}
+
 export function buildBrief(
   data: DashboardData,
   insights: Insight[],
 ): ReportBrief {
   const c = data.current;
+  const crm = !noCrm(data);
+  const platform = BRIEF_PLATFORM_LABEL[data.platform];
   const currency = data.client.currency;
   const money = (v: number | null) => formatCurrency(v, currency);
   const figures = new FigureSet();
@@ -160,33 +216,95 @@ export function buildBrief(
   fact("Ad spend", money(c.ads.spend), c.ads.spend, "money", "spend");
   fact("Impressions", formatNumber(c.ads.impressions), c.ads.impressions, "count");
   fact("Link clicks", formatNumber(c.ads.linkClicks), c.ads.linkClicks, "count", "linkClicks");
-  fact("Leads", formatNumber(c.funnel.new_lead), c.funnel.new_lead, "count", "new_lead");
-  fact("Cost per lead", money(c.derived.cpLead), c.derived.cpLead, "money", "cpLead");
 
-  /*
-   * Both cost-per-lead figures, never only the flattering one. The qualified
-   * number divides by leads that were real prospects, and quoting it alone is
-   * precisely the quiet massaging this product replaces.
-   */
-  if (c.derived.cpLeadQualified != null) {
+  const r = data.results;
+  if (r?.type) {
     fact(
-      "Cost per qualified lead (excluding disqualified)",
-      money(c.derived.cpLeadQualified),
-      c.derived.cpLeadQualified,
-      "money",
+      `${r.type.label}, as ${platform} counts them`,
+      formatResultCount(r.count, r.type),
+      r.count,
+      "count",
+      "results",
     );
+    fact(`Cost per result, as ${platform} counts them`, money(r.costPer), r.costPer, "money", "cpResult");
+  }
+  // Meta's count of every kind of lead, where the results above don't already say it.
+  if (
+    data.platform === "meta" &&
+    (c.ads.fbLeads > 0 || !r?.type) &&
+    !(r?.type?.family === "lead" && r.count === c.ads.fbLeads && !r.notCollected)
+  ) {
+    fact(`Leads of every kind, as ${platform} counts them`, formatNumber(c.ads.fbLeads), c.ads.fbLeads, "count", "fbLeads");
+    if (c.ads.fbLeads > 0) {
+      const each = div(c.ads.spend, c.ads.fbLeads);
+      fact(`Cost per lead, as ${platform} counts them`, money(each), each, "money");
+    }
   }
 
-  fact(
-    "Appointments",
-    formatNumber(c.funnel.appointment_booked),
-    c.funnel.appointment_booked,
-    "count",
-    "appointment_booked",
-  );
-  fact("Cost per appointment", money(c.derived.cpAppt), c.derived.cpAppt, "money", "cpAppt");
-  fact("Shows", formatNumber(c.funnel.showed), c.funnel.showed, "count", "showed");
-  fact("Closed deals", formatNumber(c.funnel.closed_won), c.funnel.closed_won, "count", "closed_won");
+  const showsTracked = tracked(data, "showed");
+  // Later stages outnumber leads, so what divides by leads would mislead: the
+  // dashboard blanks it and says why, and so does the brief.
+  const leadsShort = !funnelCoherence(c.funnel).leadsRecorded;
+  const unshown = `${DASH} (not shown: more appointments than leads were recorded)`;
+  // A few more than the period's new leads is ordinary — but no booking rate.
+  const overbooked = `${DASH} (more appointments than this period's new leads: some booked from earlier leads, or more than once)`;
+
+  if (!crm) {
+    facts.push({
+      label: "Leads, appointments, shows, deals and revenue from the CRM",
+      display: `${DASH} (${whyNoCrm(data)}, so these are not known)`,
+      change: null,
+    });
+  } else {
+    fact("Leads", formatNumber(c.funnel.new_lead), c.funnel.new_lead, "count", "new_lead");
+    fact(
+      "Cost per lead",
+      c.derived.cpLead == null && leadsShort ? unshown : money(c.derived.cpLead),
+      c.derived.cpLead,
+      "money",
+      "cpLead",
+    );
+
+    /*
+     * Both cost-per-lead figures, never only the flattering one. The qualified
+     * number divides by leads that were real prospects, and quoting it alone is
+     * precisely the quiet massaging this product replaces.
+     */
+    if (c.derived.cpLeadQualified != null) {
+      fact(
+        "Cost per qualified lead (excluding disqualified)",
+        money(c.derived.cpLeadQualified),
+        c.derived.cpLeadQualified,
+        "money",
+      );
+    }
+
+    if (tracked(data, "appointment_booked")) {
+      fact(
+        "Appointments",
+        formatNumber(c.funnel.appointment_booked),
+        c.funnel.appointment_booked,
+        "count",
+        "appointment_booked",
+      );
+      fact("Cost per appointment", money(c.derived.cpAppt), c.derived.cpAppt, "money", "cpAppt");
+    } else {
+      facts.push({ label: "Appointments", display: `${DASH} (not tracked: no CRM stage is mapped to Appointment booked)`, change: null });
+    }
+    if (showsTracked) {
+      fact("Shows", formatNumber(c.funnel.showed), c.funnel.showed, "count", "showed");
+    } else {
+      facts.push({ label: "Shows", display: `${DASH} (not tracked: no CRM stage is mapped to Showed)`, change: null });
+    }
+    if (tracked(data, "no_show")) {
+      fact("No-shows", formatNumber(c.funnel.no_show), c.funnel.no_show, "count", "no_show");
+    }
+    if (tracked(data, "closed_won")) {
+      fact("Closed deals", formatNumber(c.funnel.closed_won), c.funnel.closed_won, "count", "closed_won");
+    } else {
+      facts.push({ label: "Closed deals", display: `${DASH} (not tracked: no CRM stage is mapped to Closed won)`, change: null });
+    }
+  }
 
   /*
    * 🔴 Revenue has THREE states and the brief must not flatten them.
@@ -206,7 +324,12 @@ export function buildBrief(
    */
   const rev = c.revenue;
   const revenueUnknown = Boolean(rev && rev.wonOpps > 0 && rev.wonWithValue === 0);
-  if (data.client.revenueTracked === false) {
+  if (!crm) {
+    // Said once above, with everything else the CRM would count.
+  } else if (!tracked(data, "closed_won")) {
+    facts.push({ label: "Revenue", display: `${DASH} (not tracked: no CRM stage is mapped to Closed won)`, change: null });
+    facts.push({ label: "Return on ad spend", display: `${DASH} (not tracked)`, change: null });
+  } else if (data.client.revenueTracked === false) {
     // A fourth state: counted by tags, which carry no deal value. Not a number.
     facts.push({ label: "Revenue", display: `${DASH} (not tracked: leads are counted by tags)`, change: null });
     facts.push({ label: "Return on ad spend", display: `${DASH} (not tracked)`, change: null });
@@ -221,32 +344,66 @@ export function buildBrief(
     }
   }
 
-  for (const [key, label] of [
-    ["bookPct", "Booking rate (appointments ÷ leads)"],
-    ["showPct", "Show rate (shows ÷ appointments)"],
-    ["closePct", "Close rate (wins ÷ shows)"],
-    ["ctr", "Click-through rate"],
-  ] as const) {
-    const v = c.derived[key];
-    figures.addRatio(v, label);
-    facts.push({
-      label,
-      display: v == null ? DASH : formatPercent(v, 1),
-      change: null,
-    });
+  const rate = (label: string, v: number | null, unknown?: string) => {
+    if (!unknown) figures.addRatio(v, label);
+    facts.push({ label, display: unknown ?? (v == null ? DASH : formatPercent(v, 1)), change: null });
+  };
+  const notTracked = `${DASH} (not tracked)`;
+  if (crm) {
+    if (!tracked(data, "appointment_booked")) {
+      rate("Booking rate (appointments ÷ leads)", null, notTracked);
+    } else rate(
+      "Booking rate (appointments ÷ leads)",
+      c.derived.bookPct,
+      c.derived.bookPct != null
+        ? undefined
+        : leadsShort
+          ? unshown
+          : c.funnel.appointment_booked > c.funnel.new_lead
+            ? overbooked
+            : undefined,
+    );
+    // Shows no stage records are unknown, not nobody — never "0.0%".
+    rate("Show rate (shows ÷ appointments)", c.derived.showPct, showsTracked ? undefined : `${DASH} (shows not tracked)`);
+    if (tracked(data, "no_show") && tracked(data, "appointment_booked")) {
+      const noShows = c.funnel.no_show;
+      const booked = c.funnel.appointment_booked;
+      rate("No-show rate (no-shows ÷ appointments)", noShows > booked ? null : div(noShows, booked));
+    }
+    rate(
+      "Close rate (wins ÷ shows)",
+      c.derived.closePct,
+      !showsTracked ? `${DASH} (shows not tracked)` : !tracked(data, "closed_won") ? notTracked : undefined,
+    );
   }
+  rate("Click-through rate", c.derived.ctr);
 
   /* Funnel, as sentences rather than a table the model has to interpret. */
-  const funnel = data.funnel.map((step) => {
-    figures.add(step.count, "count", STAGE_LABEL[step.stage] ?? step.stage);
-    figures.addRatio(step.conversionFromPrevious, `${step.stage} conversion`);
-    figures.add(step.droppedFromPrevious, "count", `${step.stage} drop-off`);
-    const conv =
-      step.conversionFromPrevious == null
-        ? ""
-        : ` — ${formatPercent(step.conversionFromPrevious, 0)} of the previous stage`;
-    return `${STAGE_LABEL[step.stage] ?? step.stage}: ${step.count}${conv}`;
-  });
+  const funnel = !crm
+    ? []
+    : data.funnel.map((step, i) => {
+        const name = STAGE_LABEL[step.stage] ?? step.stage;
+        if (!tracked(data, step.stage)) return `${name}: not tracked (no CRM stage is mapped to it)`;
+        figures.add(step.count, "count", name);
+        /*
+         * An empty stage with people past it is skipped or was passed before
+         * the period: a lead booked straight from a calendar never enters
+         * Contacted, and "0% of new leads were contacted" is then a claim
+         * about the team nobody made. A stage with more people than the one
+         * before has no rate either.
+         */
+        if (step.count === 0 && data.funnel.slice(i + 1).some((s) => s.count > 0)) {
+          return `${name}: 0 — nobody entered it in this period, though people reached later stages, so it is not a drop-off`;
+        }
+        if (step.skippedPast) {
+          return `${name}: ${step.count} — some people went straight past this stage to a later one, so the fall from the stage before is not a drop-off`;
+        }
+        const prev = i > 0 ? data.funnel[i - 1].count : null;
+        if (step.conversionFromPrevious == null || (prev !== null && step.count > prev)) return `${name}: ${step.count}`;
+        figures.addRatio(step.conversionFromPrevious, `${step.stage} conversion`);
+        figures.add(step.droppedFromPrevious, "count", `${step.stage} drop-off`);
+        return `${name}: ${step.count} — ${formatPercent(step.conversionFromPrevious, 0)} of the previous stage`;
+      });
 
   /* Campaigns, biggest spender first — the model should lead with what matters. */
   const campaigns = [...data.campaigns]
@@ -254,6 +411,7 @@ export function buildBrief(
     .slice(0, 8)
     .map((cam) => {
       figures.add(cam.spend, "money", `${cam.campaignName} spend`);
+      if (!crm) return `${cam.campaignName}: ${money(cam.spend)} spend`;
       figures.add(cam.leads, "count", `${cam.campaignName} leads`);
       figures.add(cam.cpLead, "money", `${cam.campaignName} cost per lead`);
       return `${cam.campaignName}: ${money(cam.spend)} spend, ${cam.leads} leads, ${money(cam.cpLead)} per lead`;
@@ -275,8 +433,10 @@ export function buildBrief(
    * correct "of the 702 leads in your CRM" was flagged as invented, and the
    * flag costs a second paid generation.
    */
-  figures.add(data.leadFilter.paid, "count", "leads counted");
-  figures.add(data.leadFilter.total, "count", "total leads in the CRM");
+  if (crm) {
+    figures.add(data.leadFilter.paid, "count", "leads counted");
+    figures.add(data.leadFilter.total, "count", "total leads in the CRM");
+  }
 
   return {
     clientName: data.client.name,
@@ -294,6 +454,30 @@ export function buildBrief(
 }
 
 /**
+ * Figures Ask adds to the brief that the written summary does not carry: the
+ * cost of a click and of a thousand impressions, and the average day's spend
+ * — what a teammate asks for and a client's summary never needs. Worked out
+ * here, by the dashboard's own definitions, so the model never has to.
+ */
+export function addAskFacts(brief: ReportBrief, data: DashboardData, days: number): void {
+  const c = data.current;
+  const money = (v: number | null) => formatCurrency(v, data.client.currency);
+  const figures = new FigureSet();
+  const add = (label: string, value: number | null, deltaKey?: string) => {
+    if (value == null || !Number.isFinite(value)) return;
+    const change = deltaKey ? data.deltas[deltaKey] : null;
+    figures.add(value, "money", label);
+    if (change != null) figures.addRatio(change, `${label} change`);
+    brief.facts.push({ label, display: money(value), change: change == null ? null : formatChange(change) });
+  };
+  const clicks = data.platform === "meta" ? "link click" : "click";
+  if (c.ads.linkClicks > 0) add(`Cost per ${clicks}`, c.derived.cpc, "cpc");
+  if (c.ads.impressions > 0) add("Cost per 1,000 impressions (CPM)", c.derived.cpm, "cpm");
+  if (days > 1) add(`Average spend per day, over the ${days} days`, div(c.ads.spend, days));
+  brief.allowed.push(...figures.list);
+}
+
+/**
  * What the numbers cannot support — stated so the model does not fill the gap.
  *
  * Every entry here corresponds to a real, already-detected condition. None is a
@@ -304,10 +488,30 @@ function buildCaveats(data: DashboardData): string[] {
   const out: string[] = [];
   const c = data.current;
   const meta = data.platform === "meta";
+  const crm = !noCrm(data);
+  const name = PLATFORM_LABEL[data.platform];
+  const counted = platformCounts(data);
 
-  if (data.attributionGap) {
+  if (!crm) {
+    /*
+     * One statement for everything a CRM would count. TikTok counted 224
+     * leads for a client with no CRM, and Ask reported zero leads and broken
+     * tracking (10 Dec 2026).
+     */
     out.push(
-      "Spend was recorded but NOT ONE lead in this period is attributed to a campaign. Do not describe the advertising as having produced no leads — the leads may exist without their attribution. Say the attribution is missing.",
+      data.client.crmConnected === false
+        ? `No CRM (GoHighLevel) is connected for this client, so its leads, appointments, shows, deals and revenue are UNKNOWN, not zero. Never say the advertising brought no leads, no appointments or no revenue, and never say tracking is broken: nothing is connected to record them.${
+            counted ? ` The only count of results is ${name}'s own, above.` : ""
+          }`
+        : `GoHighLevel is connected for this client, but none of its pipeline stages is mapped, so the CRM counts nothing yet: its leads, appointments, shows, deals and revenue are UNKNOWN, not zero. Never say the advertising brought no leads, no appointments or no revenue; say the stages need mapping on the client's Connections page.${
+            counted ? ` The only count of results is ${name}'s own, above.` : ""
+          }`,
+    );
+  } else if (data.attributionGap) {
+    out.push(
+      `Spend was recorded but NOT ONE lead from these ads reached the CRM in this period${
+        counted ? `, although ${name} itself counted ${counted}` : ""
+      }. Do not describe the advertising as having produced no leads. Either the leads are in the CRM without a campaign id or lead tag saying they came from an ad, or they never reached it — phone calls from an ad, for example. Say it is not known which.`,
     );
   }
 
@@ -317,7 +521,9 @@ function buildCaveats(data: DashboardData): string[] {
    * safeguard, it is a second story the model can choose between.
    */
   const rev = c.revenue;
-  if (data.client.revenueTracked === false) {
+  if (!crm || !tracked(data, "closed_won")) {
+    // Covered by the statements above and below.
+  } else if (data.client.revenueTracked === false) {
     out.push(
       "Revenue and return on ad spend are NOT TRACKED for this client: its leads are counted from GoHighLevel tags, which carry no deal value. Do not state, imply or estimate any revenue or return on ad spend, and do not describe it as zero.",
     );
@@ -332,6 +538,40 @@ function buildCaveats(data: DashboardData): string[] {
   } else if (rev.wonWithValue < rev.wonOpps) {
     out.push(
       `Only ${rev.wonWithValue} of ${rev.wonOpps} closed deals carry a value, so the revenue figure is a floor rather than a total. Say so if you quote it.`,
+    );
+  }
+
+  if (crm && !tracked(data, "showed")) {
+    out.push(
+      `Attendance is NOT TRACKED for this client: no CRM stage is mapped to Showed. Shows, show rate and close rate are UNKNOWN, not zero — never say nobody showed up or give a 0% show rate.${
+        tracked(data, "no_show") ? " The no-shows above are recorded and can be quoted." : ""
+      }`,
+    );
+  }
+  const unmapped = (
+    [
+      ["appointment_booked", "appointments and the booking rate"],
+      ["closed_won", "closed deals, revenue and return on ad spend"],
+    ] as const
+  ).filter(([stage]) => crm && !tracked(data, stage));
+  if (unmapped.length > 0) {
+    out.push(
+      `NOT TRACKED for this client, because no CRM stage is mapped to them: ${unmapped.map(([, what]) => what).join("; and ")}. They are UNKNOWN, not zero — never say nobody booked or bought, and never give them as 0.`,
+    );
+  }
+
+  if (data.results?.type && data.results.notCollected) {
+    out.push(
+      `${name}'s results were only recorded for part of this period, so the results count above covers part of it and is low.${
+        meta ? " Its count of every kind of lead covers the whole period." : ""
+      } Say so if you quote it.`,
+    );
+  }
+
+  if (data.incompleteFrom) {
+    const day = dayLabel(data.incompleteFrom);
+    out.push(
+      `The figures from ${day} on are not complete yet: ${name}'s data for ${data.incompleteFrom === data.range.endKey ? "that day" : "those days"} has not been fully loaded since ${data.incompleteFrom === data.range.endKey ? "it" : "they"} ended, so the period's totals are a little low. Say so if you quote them, and never call ${day} a drop or compare it with complete days.`,
     );
   }
 
@@ -374,14 +614,15 @@ function buildCaveats(data: DashboardData): string[] {
    * Meta's.
    */
   const f = data.leadFilter;
-  if (meta) {
+  if (!crm) {
+    // No CRM, no leads to say which of.
+  } else if (meta) {
     if (f.mode !== "all") {
       out.push(
         `These figures count ${f.paid} paid leads out of ${f.total} total leads in the CRM — the rest are not attributed to advertising and are excluded. Do not describe the paid figure as the client's total lead volume.`,
       );
     }
   } else if (f.paid < f.total) {
-    const name = PLATFORM_LABEL[data.platform];
     out.push(
       `These figures count the ${f.paid} leads carrying a ${name} click or campaign id, out of ${f.total} total leads in the CRM — the rest came in some other way, other advertising included, and are excluded. Do not describe the ${name} figure as the client's total lead volume.`,
     );
@@ -415,7 +656,7 @@ export function renderBrief(b: ReportBrief): string {
     `Reporting period: ${b.periodLabel}`,
     `Currency: ${b.currency}`,
     "",
-    "HEADLINE FIGURES (value, then change vs the previous period of equal length):",
+    "HEADLINE FIGURES (value, then change vs the previous period of equal length). Leads, appointments, shows, no-shows and deals are counted in the client's CRM; figures \"as … counts them\" are the ad platform's own count. The two are never added together or swapped for each other:",
     ...b.facts.map(
       (f) => `  - ${f.label}: ${f.display}${f.change ? ` (${f.change} vs previous period)` : ""}`,
     ),

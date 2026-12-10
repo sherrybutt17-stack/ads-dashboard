@@ -1,6 +1,6 @@
-import { getDailySeries } from "./queries";
+import { getDailySeries, yesterdayStillLoading } from "./queries";
 import type { AdPlatform, PaidLeadFilter } from "./queries";
-import { eachDateKey, todayKey, trailingMonths, windowFromKeys } from "@/lib/dates";
+import { eachDateKey, shiftDateKey, todayKey, trailingMonths, windowFromKeys } from "@/lib/dates";
 import {
   buildForecast,
   isoDow,
@@ -40,15 +40,12 @@ export async function loadForecast(
    */
   const span = windowFromKeys(lastMonth.startKey, thisMonth.endKey, tz);
   const keys = eachDateKey(span, tz);
-  const series = await getDailySeries(
-    clientId,
-    span,
-    tz,
-    keys,
-    undefined,
-    filter,
-    platform,
-  );
+  const [series, loading] = await Promise.all([
+    getDailySeries(clientId, span, tz, keys, undefined, filter, platform),
+    yesterdayStillLoading(clientId, tz, platform, now),
+  ]);
+  // Half of yesterday's spend would pull every projection down with it.
+  const spendToday = loading ? shiftDateKey(today, -1) : today;
 
   const days: ForecastDay[] = [];
   let prevSpend = 0;
@@ -84,6 +81,10 @@ export async function loadForecast(
     todayKey: today,
     daysInMonth: monthDays,
     remainingDows,
+    spendTodayKey: spendToday,
+    remainingSpendDows: eachDateKey(thisMonth, tz)
+      .filter((k) => k >= spendToday)
+      .map(isoDow),
     previous: { spend: prevSpend, leads: prevLeads },
   });
 }

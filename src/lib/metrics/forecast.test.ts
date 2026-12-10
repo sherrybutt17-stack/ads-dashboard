@@ -70,6 +70,22 @@ describe("guards", () => {
     expect(r.verdict).toBe("ok");
   });
 
+  it("🔴 projects spend from whole days when yesterday's is still loading, leads from all of them", () => {
+    // Ten days at $100 and 4 leads; the 11th holds $30 of a day still loading.
+    const days = [...flat(1, 10, 100, 4), july(11, 30, 4)];
+    const partial = buildForecast(days, opts(12));
+    const whole = buildForecast(days, opts(12, { spendTodayKey: "2026-07-11", remainingSpendDows: remaining(11) }));
+    const spendOf = (r: typeof whole) => r.metrics.find((m) => m.key === "spend")!;
+    const leadsOf = (r: typeof whole) => r.metrics.find((m) => m.key === "leads")!;
+    expect(spendOf(whole).projected).toBeCloseTo(3100);
+    expect(spendOf(partial).projected).toBeLessThan(3100);
+    // The CRM's leads arrive as they happen: the 11th's count is whole.
+    expect(leadsOf(whole).projected).toBeCloseTo(leadsOf(partial).projected);
+    expect(leadsOf(whole).observed).toBe(44);
+    // So far, per lead: $1,000 over the 40 leads of the same ten days.
+    expect(whole.observedCpl).toBeCloseTo(25);
+  });
+
   it("says no_data for a month with nothing in it yet", () => {
     expect(buildForecast([], opts(10)).verdict).toBe("no_data");
   });

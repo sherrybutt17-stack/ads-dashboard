@@ -266,7 +266,7 @@ describe("past leads", () => {
     const res = await importAll();
     expect(await ledger()).toEqual([["contacted", "2026-03-10", "snapshot"]]);
     expect(res.notes.join(" ")).toMatch(
-      /“Reviews” \(1\) has no stage mapped to New lead, so its opportunities count in their stages but not as leads\. If new leads arrive in it, map the stage they arrive in to New lead, then import again\./,
+      /“Reviews” \(1\) has no stage mapped to New lead, so its opportunities count in their stages, and as leads only when the person came from an ad\. If new leads arrive in it, map the stage they arrive in to New lead, then import again\./,
     );
   });
 
@@ -525,7 +525,7 @@ describe("what the import says when it is done", () => {
     ];
     const res = await importAll();
     expect(res.notes).toEqual([
-      "“Reviews” (1) has no stage mapped to New lead, so its opportunities count in their stages but not as leads. If new leads arrive in it, map the stage they arrive in to New lead, then import again.",
+      "“Reviews” (1) has no stage mapped to New lead, so its opportunities count in their stages, and as leads only when the person came from an ad. If new leads arrive in it, map the stage they arrive in to New lead, then import again.",
       "“Nurture” (2) has no stages mapped, so its opportunities aren't on the dashboard. Map its stages under Map pipeline stages if it should be, then import again.",
       "1 opportunity sits in a stage that isn't mapped yet, so the stage it is in now doesn't count. Map it under Map pipeline stages — no need to import again.",
     ]);
@@ -539,7 +539,7 @@ describe("what the import says when it is done", () => {
     const res = await importAll();
     expect(res.totals.leads).toBe(0);
     expect(res.notes).toEqual([
-      "No stage is mapped to New lead, so none of the 2 imported opportunities count as leads. Under Map pipeline stages, map the stage new leads arrive in to New lead, then import again.",
+      "No stage is mapped to New lead, so the 2 imported opportunities count as leads only when the person came from an ad. Under Map pipeline stages, map the stage new leads arrive in to New lead, then import again.",
     ]);
   });
 
