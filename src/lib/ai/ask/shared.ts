@@ -11,8 +11,10 @@ export const ANSWERS_PER_CLIENT_ACCOUNT = 100;
 /** The most full answers one client may take from the shared pool in a month. */
 export const MAX_ANSWERS_PER_CLIENT = 300;
 /**
- * Questions about one client per day, whatever happened to them. Counts
- * failures, quick answers and "can't answer" too: each one still cost a call.
+ * Questions about one client per day. Counts failures, quick answers and
+ * "can't answer" too — each one still cost a call — except a failure that
+ * never reached the AI (no call made, nothing spent): a broken key or an
+ * outage must not use up the day.
  */
 export const DAILY_ASKS_PER_CLIENT = 40;
 
@@ -88,7 +90,24 @@ export const STATUS_NOTE: Record<AskStatus, string | null> = {
   cannot_answer: "The figures here can't answer this. Not counted.",
   clarify: "Needs one more detail. Not counted.",
   refused: "This one wasn't answered. Not counted.",
-  failed: "This didn't go through. Not counted — try again.",
+  // What to do next is in the reason above it: "try again" is wrong for a bad key.
+  failed: "This didn't go through. Not counted.",
+};
+
+/** Why a question didn't go through — from the engine (`failureOf`), shown in the answer's place. */
+export type AskFailure = "key" | "model" | "credit" | "busy" | "service" | "slow" | "unfinished";
+
+/** Each reason in plain words, with what to do next. */
+export const FAILURE_REASON: Record<AskFailure, string> = {
+  key: "The AI service turned down the dashboard's AI key, so the question wasn't looked at. Whoever looks after the dashboard needs to put in a working key.",
+  model:
+    "The AI service doesn't offer the AI model the dashboard is set to use, so the question wasn't looked at. Whoever looks after the dashboard needs to change that setting.",
+  credit:
+    "The AI account has run out of credit, so the question wasn't looked at. Whoever looks after the dashboard needs to add credit to it.",
+  busy: "The AI service is handling too many requests right now. Wait a minute and try again.",
+  service: "The AI service had a problem on its side. Try again in a minute.",
+  slow: "This took too long to work out. Try again, or ask about one platform or a shorter period.",
+  unfinished: "The AI couldn't finish an answer to this one. Try asking it more simply, or as two questions.",
 };
 
 /** Questions to start from, when a client has none yet. */

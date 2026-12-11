@@ -254,18 +254,47 @@ describe("get_performance", () => {
     expect(out.text).toContain("never report zero spend");
   });
 
-  it("says when nothing at all has been synced", async () => {
+  it("🔴 says an account that has never synced hasn't synced — not that the data doesn't go back that far", async () => {
     getAdDataExtent.mockResolvedValue(null);
+    platformCurrencyAndSync.mockResolvedValueOnce({ currency: "USD", syncedAt: null });
     const out = await runTool(TOOL_PERFORMANCE, { platform: "meta", period: "last_7_days" }, ctx);
-    expect(out.text).toContain("NO META AD DATA IS HELD FOR THIS PERIOD.");
+    expect(out.text).toContain("THIS META ACCOUNT HAS NEVER SYNCED");
+    expect(out.text).toContain("Say the Meta account hasn't synced yet");
+    expect(out.text).not.toContain("Say the data does not go back that far");
+    expect(out.noAdData).toBe(true);
   });
 
-  it("says when the data covers only part of the period", async () => {
+  it("says an account that synced with nothing to record has no ad activity recorded", async () => {
+    getAdDataExtent.mockResolvedValue(null);
+    const out = await runTool(TOOL_PERFORMANCE, { platform: "meta", period: "last_7_days" }, ctx);
+    expect(out.text).toContain("NO META AD FIGURES ARE RECORDED FOR THIS CLIENT AT ALL: the account has synced");
+    expect(out.text).not.toContain("NEVER SYNCED");
+    expect(out.text).not.toContain("Say the data does not go back that far");
+    expect(out.noAdData).toBe(true);
+  });
+
+  it("claims neither when the sync record can't be read", async () => {
+    getAdDataExtent.mockResolvedValue(null);
+    platformCurrencyAndSync.mockRejectedValueOnce(new Error("timeout"));
+    const out = await runTool(TOOL_PERFORMANCE, { platform: "meta", period: "last_7_days" }, ctx);
+    expect(out.isError).toBe(false);
+    expect(out.text).toContain("NO META AD FIGURES ARE RECORDED FOR THIS CLIENT AT ALL.");
+    expect(out.text).not.toContain("NEVER SYNCED");
+    expect(out.text).not.toContain("has synced");
+  });
+
+  it("🔴 says when the data covers only part of the period, and gives no change against the unsynced days before it", async () => {
     getAdDataExtent.mockResolvedValue({ firstKey: "2026-11-20", lastKey: "2026-12-03" });
     const out = await runTool(TOOL_PERFORMANCE, { platform: "meta", period: "last_30_days" }, ctx);
     expect(out.text).toContain("Meta figures are held only from 20 Nov 2026");
+    expect(out.text).toContain("Do not compare with the previous period");
     expect(out.text).not.toContain("NO META AD DATA");
+    // The fixture's +48.9% spend would be measured against days with nothing recorded.
+    expect(out.text).not.toContain("Changes compare");
+    expect(out.text).not.toContain("vs previous period");
+    expect(out.figures.some((f) => f.value === 48.9)).toBe(false);
   });
+
 
   it("claims nothing either way when the extent can't be read", async () => {
     getAdDataExtent.mockRejectedValue(new Error("timeout"));
@@ -565,6 +594,13 @@ describe("the lookups beyond the headline figures", () => {
     getMetaAdIdentity.mockResolvedValue(new Map());
   });
 
+  it("get_campaigns over a partly held period says so, with no comparison to warn about", async () => {
+    getAdDataExtent.mockResolvedValue({ firstKey: "2026-11-20", lastKey: "2026-12-03" });
+    const out = await runTool(TOOL_CAMPAIGNS, { platform: "meta", period: "last_30_days" }, ctx);
+    expect(out.text).toContain("Meta figures are held only from 20 Nov 2026");
+    expect(out.text).not.toContain("Do not compare");
+  });
+
   it("get_campaigns lists every campaign with its CRM stages and whether it is running", async () => {
     const out = await runTool(TOOL_CAMPAIGNS, { platform: "meta", period: "last_30_days" }, ctx);
     expect(out.isError).toBe(false);
@@ -619,6 +655,31 @@ describe("the lookups beyond the headline figures", () => {
     expect(out.text).toContain("- Last update received: 4 Dec, 9:50 am (10 minutes ago)");
     expect(out.source).toMatchObject({ platform: "all", period: "status" });
     expect(out.figures.some((f) => f.value === 112.94 && f.kind === "money")).toBe(true);
+  });
+
+  it("🔴 get_data_status says an account that has never synced hasn't — and claims nothing when it can't tell", async () => {
+    getAdDataExtent.mockResolvedValue(null);
+    platformCurrencyAndSync.mockResolvedValueOnce({ currency: "USD", syncedAt: null });
+    const metaOnly = { ...ctx, platforms: ["meta"] as const };
+    const never = await runTool(TOOL_STATUS, {}, metaOnly);
+    expect(never.text).toContain("Meta:\n- NEVER SYNCED: the account is connected, but no figures have ever been loaded for it.");
+
+    // Synced, with nothing recorded: a different sentence.
+    const empty = await runTool(TOOL_STATUS, {}, metaOnly);
+    expect(empty.text).toContain("- No ad figures recorded at all: the account has synced");
+    expect(empty.text).not.toContain("NEVER SYNCED");
+
+    // The sync time unread: never-synced is not claimed.
+    platformCurrencyAndSync.mockRejectedValueOnce(new Error("timeout"));
+    const unread = await runTool(TOOL_STATUS, {}, metaOnly);
+    expect(unread.text).not.toContain("NEVER SYNCED");
+    expect(unread.text).toContain("- Figures last refreshed: unknown");
+
+    // The extent unread: neither is claimed.
+    getAdDataExtent.mockRejectedValue(new Error("timeout"));
+    const unknown = await runTool(TOOL_STATUS, {}, metaOnly);
+    expect(unknown.text).not.toContain("NEVER SYNCED");
+    expect(unknown.text).not.toContain("No ad figures recorded");
   });
 
   it("one failed read costs one line of the status, not the answer", async () => {

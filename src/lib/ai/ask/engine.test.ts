@@ -517,6 +517,69 @@ describe("every way it can go wrong ends in a status, never a throw", () => {
       ...Array.from({ length: 8 }, (_, i) => toolCall(`t${i}`, { platform: "meta", period: `2026-0${i + 1}` })),
     );
     const out = await ask(m.openai);
-    expect(out).toMatchObject({ status: "failed", error: "too many rounds", calls: 8 });
+    expect(out).toMatchObject({ status: "failed", error: "too many rounds", calls: 8, failure: "unfinished" });
+  });
+});
+
+describe("why a question didn't go through, for the reader", () => {
+  const apiError = (status: number, error?: Record<string, unknown>) =>
+    new OpenAI.APIError(status, error, "error", new Headers());
+
+  it.each([
+    ["a key OpenAI turned down", apiError(401, { message: "Incorrect API key provided", code: "invalid_api_key" }), "key"],
+    ["a key without access", apiError(403, { message: "Project does not have access" }), "key"],
+    ["a model the key can't use", apiError(404, { message: "The model does not exist", code: "model_not_found" }), "model"],
+    ["an account out of credit", apiError(429, { message: "You exceeded your current quota", code: "insufficient_quota" }), "credit"],
+    ["a request too big to take", apiError(400, { message: "Your input exceeds the context window" }), "unfinished"],
+    ["a connection that dropped", new Error("socket hang up"), "service"],
+  ] as const)("%s — not tried again, and no call made", async (_name, err, failure) => {
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const m = scriptedModel(err, final("answered", "never reached"));
+    const out = await ask(m.openai);
+    expect(out).toMatchObject({ status: "failed", answer: "", calls: 0, failure });
+    expect(m.create).toHaveBeenCalledTimes(1);
+    spy.mockRestore();
+  });
+
+  it("a rate limit, twice", async () => {
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const limited = () => apiError(429, { message: "Rate limit reached", code: "rate_limit_exceeded" });
+    const m = scriptedModel(limited(), limited());
+    expect(await ask(m.openai)).toMatchObject({ status: "failed", failure: "busy", calls: 0 });
+    expect(m.create).toHaveBeenCalledTimes(2);
+    spy.mockRestore();
+  });
+
+  it("OpenAI's own trouble: a server error twice, or a reply it reports as failed", async () => {
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    expect(await ask(scriptedModel(busy(), busy()).openai)).toMatchObject({ status: "failed", failure: "service" });
+    const failed = scriptedModel({ ...final("answered", "x"), status: "failed", error: { message: "server_error" } });
+    expect(await ask(failed.openai)).toMatchObject({ status: "failed", failure: "service" });
+    spy.mockRestore();
+  });
+
+  it("a call given up on at its timeout: too slow, and a call is counted", async () => {
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const out = await ask(scriptedModel(new OpenAI.APIConnectionTimeoutError()).openai);
+    expect(out).toMatchObject({ status: "failed", failure: "slow", calls: 1 });
+    spy.mockRestore();
+  });
+
+  it("an answer it couldn't finish or read", async () => {
+    const room = scriptedModel({ ...final("answered", "x"), status: "incomplete", incomplete_details: { reason: "max_output_tokens" } });
+    expect(await ask(room.openai)).toMatchObject({ status: "failed", failure: "unfinished" });
+    const unreadable = scriptedModel({
+      ...final("answered", "x"),
+      output: [{ type: "message", role: "assistant", content: [{ type: "output_text", text: "not json" }] }],
+      output_text: "not json",
+    });
+    expect(await ask(unreadable.openai)).toMatchObject({ status: "failed", failure: "unfinished" });
+  });
+
+  it("names no failure for anything that did go through", async () => {
+    expect((await ask(scriptedModel(final("answered", "Nothing to report.")).openai)).failure).toBeNull();
+    expect((await ask(scriptedModel(final("cannot_answer", "We don't hold that.")).openai)).failure).toBeNull();
+    const filtered = scriptedModel({ ...final("answered", "x"), status: "incomplete", incomplete_details: { reason: "content_filter" } });
+    expect(await ask(filtered.openai)).toMatchObject({ status: "refused", failure: null });
   });
 });

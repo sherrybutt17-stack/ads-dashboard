@@ -15,7 +15,7 @@ import { NO_USAGE, addUsage, type TokenUsage } from "../usage";
 import { askModels, createOpenAI, usageOfResponse } from "../openai";
 import { askSystemPrompt } from "./prompt";
 import { TOOL_CALCULATE, askTools, figuresInText, isZeroMoney, runTool, type ToolContext, type ToolResult } from "./tools";
-import type { AskFlag, AskSource, AskStatus, AskTier } from "./shared";
+import type { AskFailure, AskFlag, AskSource, AskStatus, AskTier } from "./shared";
 
 /**
  * One question, answered: the model looks up what it needs through the tools,
@@ -54,11 +54,30 @@ const CALL_TIMEOUT_MS = 50_000;
 /** One retry of a busy or failed call, only while a whole second call still fits. */
 const RETRY_WITHIN_MS = 40_000;
 
-/** Errors worth one more try: rate limits and the server's own failures. */
+/** Errors worth one more try: rate limits and the server's own failures — never an empty account. */
 function retryable(err: unknown): boolean {
   if (!(err instanceof OpenAI.APIError)) return false;
+  if (err.code === "insufficient_quota") return false;
   const status = err.status ?? 0;
   return status === 429 || (status >= 500 && status < 600);
+}
+
+/**
+ * Why a call failed, as the page words it (`FAILURE_REASON`). By status, not
+ * by error class: the SDK picks the class from the status, and a bare
+ * `APIError` with a status means the same thing.
+ */
+export function failureOf(err: unknown): AskFailure {
+  // Before the connection check: a timeout is a kind of connection error.
+  if (err instanceof OpenAI.APIConnectionTimeoutError) return "slow";
+  if (!(err instanceof OpenAI.APIError)) return "service";
+  const status = err.status ?? 0;
+  if (status === 401 || status === 403) return "key";
+  if (status === 404) return "model";
+  if (status === 429) return err.code === "insufficient_quota" ? "credit" : "busy";
+  // The request itself was refused — most often, more than the model could take in.
+  if (status === 400 || status === 413 || status === 422) return "unfinished";
+  return "service";
 }
 
 const ANSWER_FORMAT: ResponseFormatTextJSONSchemaConfig = {
@@ -101,6 +120,8 @@ export interface AskEngineResult {
   servedModel: string | null;
   /** For the ledger only — never shown to the reader as is. */
   error: string | null;
+  /** Why it failed, for the reader (`FAILURE_REASON`) — set only when `status` is "failed". */
+  failure: AskFailure | null;
 }
 
 /**
@@ -252,7 +273,13 @@ export async function answerQuestion(opts: {
     return " (timed out: its cost is estimated at the most it could be)";
   };
 
-  const finish = (status: AskStatus, answer: string, flagged: AskFlag[], error: string | null) => ({
+  const finish = (
+    status: AskStatus,
+    answer: string,
+    flagged: AskFlag[],
+    error: string | null,
+    failure: AskFailure | null = null,
+  ): AskEngineResult => ({
     status,
     answer,
     flagged,
@@ -261,6 +288,7 @@ export async function answerQuestion(opts: {
     calls,
     servedModel,
     error,
+    failure: status === "failed" ? (failure ?? "service") : null,
   });
 
   for (let round = 0; round < MAX_ROUNDS; round++) {
@@ -268,7 +296,7 @@ export async function answerQuestion(opts: {
     if (elapsed > DEADLINE_MS) {
       return best
         ? finish(best.status, best.answer, best.flagged, null)
-        : finish("failed", "", [], "ran out of time");
+        : finish("failed", "", [], "ran out of time", "slow");
     }
 
     const call = () =>
@@ -314,14 +342,14 @@ export async function answerQuestion(opts: {
           const note = chargeAbandoned(again);
           return best
             ? finish(best.status, best.answer, best.flagged, describe(again) + note)
-            : finish("failed", "", [], describe(again) + note);
+            : finish("failed", "", [], describe(again) + note, failureOf(again));
         }
       } else {
         console.error("[ask] model call failed:", err);
         const note = chargeAbandoned(err);
         return best
           ? finish(best.status, best.answer, best.flagged, describe(err) + note)
-          : finish("failed", "", [], describe(err) + note);
+          : finish("failed", "", [], describe(err) + note, failureOf(err));
       }
     }
 
@@ -331,14 +359,14 @@ export async function answerQuestion(opts: {
 
     if (response.status === "failed") {
       const error = response.error?.message ?? "the model reported a failure";
-      return best ? finish(best.status, best.answer, best.flagged, error) : finish("failed", "", [], error);
+      return best ? finish(best.status, best.answer, best.flagged, error) : finish("failed", "", [], error, "service");
     }
     if (response.status === "incomplete") {
       const reason = response.incomplete_details?.reason;
       if (best) return finish(best.status, best.answer, best.flagged, null);
       return reason === "content_filter"
         ? finish("refused", "", [], "content filter")
-        : finish("failed", "", [], "ran out of room");
+        : finish("failed", "", [], "ran out of room", "unfinished");
     }
     if (refused(response)) {
       return best ? finish(best.status, best.answer, best.flagged, null) : finish("refused", "", [], "refusal");
@@ -391,7 +419,7 @@ export async function answerQuestion(opts: {
     if (!parsed) {
       return best
         ? finish(best.status, best.answer, best.flagged, null)
-        : finish("failed", "", [], "no readable answer");
+        : finish("failed", "", [], "no readable answer", "unfinished");
     }
 
     /*
@@ -438,5 +466,5 @@ export async function answerQuestion(opts: {
 
   return best
     ? finish(best.status, best.answer, best.flagged, null)
-    : finish("failed", "", [], "too many rounds");
+    : finish("failed", "", [], "too many rounds", "unfinished");
 }

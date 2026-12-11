@@ -8,6 +8,7 @@ import {
   type AskAllowanceView,
   type AskAnswerView,
   type AskFlag,
+  type AskStatus,
 } from "@/lib/ai/ask/shared";
 import { parseAnswer, plainAnswer, type Span } from "./answer-markdown";
 
@@ -53,6 +54,28 @@ function shownNearest(f: AskFlag): string {
   const pre = f.token.match(/^[$£€]/)?.[0] ?? "";
   const post = /%$/.test(f.token) ? "%" : /[×x]$/.test(f.token) ? "×" : "";
   return `${pre}${n}${post}`;
+}
+
+/**
+ * The conversation the box continues once an answer arrives.
+ *
+ * A question joins one only when asked to: Follow up on an answer, or the
+ * reply to an answer that needs one more detail — what is typed next answers
+ * it. After any other answer the box is for a new question, so an unrelated
+ * one never carries the last one's context. A failure keeps its place, so
+ * trying again asks in the same conversation. And whatever the person switched
+ * to while waiting stands.
+ */
+export function threadAfter(
+  status: AskStatus,
+  sent: string | null,
+  current: string | null,
+  answerThread: string,
+): string | null {
+  if (current !== sent) return current;
+  if (status === "clarify") return answerThread;
+  if (status === "failed") return current;
+  return null;
 }
 
 function Meter({ used, of, label }: { used: number; of: number; label: string }) {
@@ -271,6 +294,7 @@ export function AskPanel({
   initialAllowance,
   configured,
   canAsk,
+  adAccountConnected = true,
   unavailable,
   renderedAt,
 }: {
@@ -281,6 +305,8 @@ export function AskPanel({
   configured: boolean;
   /** False for read-only platform roles, whose writes are refused. */
   canAsk: boolean;
+  /** False when the client has no ad account: there are no figures to ask about yet. */
+  adAccountConnected?: boolean;
   /** Set when the history could not be read — the page still renders. */
   unavailable: string | null;
   /** When the server rendered the page (ISO): "now" for the first render, so hydration matches. */
@@ -322,15 +348,17 @@ export function AskPanel({
       }
       const a = body.answer;
       setAnswers((prev) => [a, ...prev]);
-      // Continue only a conversation the server will carry, and only if the
-      // person didn't switch conversations while waiting.
-      if (a.status === "answered" || a.status === "clarify") {
-        setThreadId((cur) => (cur === sentThread ? a.threadId : cur));
-      }
+      setThreadId((cur) => threadAfter(a.status, sentThread, cur, a.threadId));
       // Keep the question after a failure, so trying again is one keypress;
       // never wipe a draft typed while waiting.
       if (a.status !== "failed") setQuestion((cur) => (cur.trim() === q ? "" : cur));
-      setAnnouncement(a.answer ? `Answer: ${plainAnswer(a.answer)}` : (STATUS_NOTE[a.status] ?? "Answered."));
+      setAnnouncement(
+        a.status === "failed"
+          ? `This didn't go through. ${plainAnswer(a.answer)}`.trim()
+          : a.answer
+            ? `Answer: ${plainAnswer(a.answer)}`
+            : (STATUS_NOTE[a.status] ?? "Answered."),
+      );
       if (body.warning) setError(body.warning);
     } catch {
       setError("Could not reach the server. Try again.");
@@ -359,7 +387,9 @@ export function AskPanel({
     box.current?.focus();
   }
 
-  const disabled = !configured || !canAsk || pending !== null || allowance?.nextTier === null;
+  const disabled = !configured || !canAsk || !adAccountConnected || pending !== null || allowance?.nextTier === null;
+  // The conversation the box continues, newest turn first in `answers`.
+  const following = threadId ? answers.find((b) => b.threadId === threadId) : undefined;
 
   return (
     <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_300px]">
@@ -375,8 +405,17 @@ export function AskPanel({
           </div>
         ) : (
           <form onSubmit={submit} className="rounded-[var(--radius-lg)] p-4" style={card}>
-            <label htmlFor="ask-question" className="mb-2 block text-[12px] font-semibold" style={{ color: "var(--text-secondary)" }}>
-              {threadId ? "Follow up" : `Ask about ${clientName}`}
+            <label
+              htmlFor="ask-question"
+              dir="auto"
+              className="mb-2 block truncate text-[12px] font-semibold"
+              style={{ color: "var(--text-secondary)" }}
+            >
+              {following
+                ? `${following.status === "clarify" ? "Reply to" : "Follow up on"} “${following.question}”`
+                : threadId
+                  ? "Follow up"
+                  : `Ask about ${clientName}`}
             </label>
             <textarea
               id="ask-question"
@@ -386,7 +425,7 @@ export function AskPanel({
               onKeyDown={onKey}
               rows={3}
               maxLength={MAX_QUESTION_CHARS}
-              disabled={!configured}
+              disabled={!configured || !adAccountConnected}
               placeholder="For example: why did cost per lead go up this month?"
               aria-describedby="ask-hint"
               className="w-full resize-y rounded-[var(--radius-sm)] px-3 py-2 text-[13.5px] leading-relaxed outline-none"
@@ -400,6 +439,15 @@ export function AskPanel({
             {!configured && (
               <p className="mt-2 text-[13px]" style={{ color: "var(--text-muted)" }}>
                 Ask isn&apos;t switched on yet: the AI key is not set.
+              </p>
+            )}
+            {configured && !adAccountConnected && (
+              <p className="mt-2 text-[13px]" style={{ color: "var(--text-secondary)" }}>
+                {clientName} has no ad account connected yet, so there are no figures to ask about.{" "}
+                <a href={`/c/${slug}/setup`} className="underline underline-offset-2 hover:opacity-80">
+                  Connect one on the Connections page
+                </a>
+                .
               </p>
             )}
             {allowance?.nextTier === null && (
@@ -449,6 +497,11 @@ export function AskPanel({
         {answers.length === 0 && !pending && unavailable ? (
           <p className="rounded-[var(--radius-lg)] p-4 text-[13px]" style={{ ...card, color: "var(--text-muted)" }}>
             Earlier questions couldn&apos;t be loaded just now.
+          </p>
+        ) : answers.length === 0 && !pending && !adAccountConnected ? (
+          // No suggestions that can only fail: the box above says what to do first.
+          <p className="rounded-[var(--radius-lg)] p-4 text-[13px]" style={{ ...card, color: "var(--text-muted)" }}>
+            No questions about {clientName} yet.
           </p>
         ) : answers.length === 0 && !pending ? (
           <div className="rounded-[var(--radius-lg)] p-4" style={card}>

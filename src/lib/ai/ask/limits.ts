@@ -20,7 +20,9 @@ import {
  *     never a stop, and never a charge. Nothing here bills anyone.
  *   · 40 questions per client per day, whatever happened to them. A failed,
  *     refused or "can't answer" reply uses none of the month's answers, but it
- *     still cost a call, so it counts here. This is the only hard stop.
+ *     still cost a call, so it counts here — unless it failed before any call
+ *     was made (a bad key, an outage): that cost nothing and counts nowhere.
+ *     This is the only hard stop.
  *
  * Months and days are UTC calendar months and days, the boundaries Stripe
  * bills on, so "resets on the 1st" means the same instant for every client.
@@ -31,7 +33,7 @@ export interface AskCounts {
   agencyAnswers: number;
   /** Full answers this client has used this month (including ones in flight). */
   clientAnswers: number;
-  /** Questions about this client today, of every outcome. */
+  /** Questions about this client today, of every outcome but a failure that made no call. */
   clientToday: number;
   /** Client accounts the pool is sized on. */
   clientAccounts: number;

@@ -120,6 +120,7 @@ function answered(over: Record<string, unknown> = {}) {
     calls: 2,
     servedModel: "gpt-6.2-sol",
     error: null,
+    failure: null,
     ...over,
   };
 }
@@ -271,6 +272,26 @@ describe("an answer", () => {
       await post({ question: "How did Meta do?" });
       expect(finishUsage, `${tier}/${status}`).toHaveBeenCalledWith("u-2", expect.objectContaining({ counted: false, status }));
     }
+  });
+
+  it("🔴 says why a question didn't go through, in plain words, where the answer would be", async () => {
+    answerQuestion.mockResolvedValueOnce(
+      answered({ status: "failed", answer: "", calls: 0, error: "OpenAI 401: Incorrect API key provided", failure: "key" }),
+    );
+    const res = await post({ question: "How did Meta do?" });
+    const body = await res.json();
+    expect(body.answer.status).toBe("failed");
+    expect(body.answer.answer).toContain("turned down the dashboard's AI key");
+    expect(saveAnswer).toHaveBeenCalledWith(expect.objectContaining({ status: "failed", answer: body.answer.answer }));
+    // The ledger keeps the raw error; the reader never sees it.
+    expect(finishUsage).toHaveBeenCalledWith("u-1", expect.objectContaining({ calls: 0, error: "OpenAI 401: Incorrect API key provided" }));
+    expect(body.answer.answer).not.toContain("401");
+
+    // With no reason given, a general one — never an empty card.
+    answerQuestion.mockResolvedValueOnce(answered({ status: "failed", answer: "", failure: null }));
+    CLIENT = makeClient(GG);
+    const plain = await (await post({ question: "How did Meta do?" })).json();
+    expect(plain.answer.answer).toContain("problem on its side");
   });
 
   it("🔴 never sends or stores an email or phone number typed into the question", async () => {

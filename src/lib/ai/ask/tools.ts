@@ -365,6 +365,11 @@ interface PeriodLoad {
   leftOut: string | null;
   data: DashboardData;
   extent: { firstKey: string; lastKey: string } | null | undefined;
+  /**
+   * Read only when nothing at all is held for the platform: whether any sync
+   * has run for it. Undefined when that is not read or cannot be.
+   */
+  everSynced: boolean | undefined;
   /** No ad data is held for any of the period: its zeros mean "not recorded". */
   noData: boolean;
   /** Ad data is held for only the end of the period. */
@@ -404,6 +409,17 @@ async function loadPeriod(platformArg: string, periodArg: string, ctx: ToolConte
       getAdDataExtent(ctx.client.id, platform).catch(() => undefined),
     ]);
     ctx.currencies?.add(data.client.currency);
+    /*
+     * Nothing held at all is two different things — an account that has never
+     * synced, and one that synced with nothing to record — and neither is
+     * "the data doesn't go back that far" (the never-synced account said so).
+     */
+    const everSynced =
+      extent === null
+        ? await platformCurrencyAndSync(ctx.client, platform)
+            .then((s) => Boolean(s.syncedAt ?? RECONCILED[platform](ctx.client)))
+            .catch(() => undefined)
+        : undefined;
     const noData = extent === null || (extent !== undefined && period.endKey < extent.firstKey);
     const partlyHeld = !noData && !!extent && period.startKey < extent.firstKey;
     /*
@@ -413,7 +429,18 @@ async function loadPeriod(platformArg: string, periodArg: string, ctx: ToolConte
      */
     const comparisonUnheld =
       !noData && !partlyHeld && !!extent && !period.includesToday && shiftDateKey(period.startKey, -period.days) < extent.firstKey;
-    return { platform, name: PLATFORM_LABEL[platform], period, leftOut, data, extent, noData, partlyHeld, comparisonUnheld };
+    return {
+      platform,
+      name: PLATFORM_LABEL[platform],
+      period,
+      leftOut,
+      data,
+      extent,
+      everSynced,
+      noData,
+      partlyHeld,
+      comparisonUnheld,
+    };
   })();
   ctx.cache?.set(key, load);
   return load;
@@ -436,20 +463,42 @@ function periodHeader(l: PeriodLoad, comparing: boolean): string {
   ].join("\n");
 }
 
+/**
+ * Why a period's advertising figures all read zero, said the way that is true:
+ * the account has never synced, it synced with nothing to record, or the
+ * period is before the data starts.
+ */
+function noDataNote(l: PeriodLoad): string {
+  const { name, extent } = l;
+  const NAME = name.toUpperCase();
+  const never = "never say the data doesn't go back that far, and never report zero spend or zero leads";
+  if (extent === null && l.everSynced === false) {
+    return `THIS ${NAME} ACCOUNT HAS NEVER SYNCED: it is connected, but no ${name} figures have ever been loaded for this client. Every advertising figure here reads as zero because nothing was loaded, NOT because nothing was spent. Say the ${name} account hasn't synced yet, so there are no ${name} figures to report — ${never}.`;
+  }
+  if (extent === null) {
+    return `NO ${NAME} AD FIGURES ARE RECORDED FOR THIS CLIENT AT ALL${
+      l.everSynced ? ": the account has synced, but no ad activity has ever been loaded for it" : ""
+    }. Every advertising figure here reads as zero because nothing is recorded, not because a zero was measured. Say no ${name} ad activity has been recorded for this account — ${never}.`;
+  }
+  // The dashboard's out-of-range case: zeros that mean "not held", not "spent nothing".
+  return `NO ${NAME} AD DATA IS HELD FOR THIS PERIOD${
+    extent ? ` — the dashboard holds ${name} figures from ${rangeLabel(extent.firstKey, extent.firstKey)} onward` : ""
+  }. Every advertising figure here reads as zero because nothing was recorded, NOT because nothing was spent. Say the data does not go back that far; never report zero spend or zero leads for this period.`;
+}
+
 /** What a lookup cannot know about the period it was asked for, as hard constraints. */
 function periodNotes(l: PeriodLoad, ctx: ToolContext, opts: { comparison: boolean }): string[] {
   const { name, extent, period } = l;
   const notes: string[] = [];
   if (l.noData) {
-    // The dashboard's out-of-range case: zeros that mean "not held", not "spent nothing".
-    notes.push(
-      `NO ${name.toUpperCase()} AD DATA IS HELD FOR THIS PERIOD${
-        extent ? ` — the dashboard holds ${name} figures from ${rangeLabel(extent.firstKey, extent.firstKey)} onward` : ""
-      }. Every advertising figure here reads as zero because nothing was recorded, NOT because nothing was spent. Say the data does not go back that far; never report zero spend or zero leads for this period.`,
-    );
+    notes.push(noDataNote(l));
   } else if (l.partlyHeld && extent) {
     notes.push(
-      `${name} figures are held only from ${rangeLabel(extent.firstKey, extent.firstKey)}, after this period starts, so its advertising totals cover only part of it. Say so if you quote them.`,
+      `${name} figures are held only from ${rangeLabel(extent.firstKey, extent.firstKey)}, after this period starts, so its advertising totals cover only part of it. Say so if you quote them.${
+        opts.comparison
+          ? ` No change against the ${period.days === 1 ? "day" : `${period.days} days`} before it is given: those days were never synced, so any change would be measured against nothing recorded. Do not compare with the previous period.`
+          : ""
+      }`,
     );
   } else if (opts.comparison && l.comparisonUnheld && extent) {
     notes.push(
@@ -502,12 +551,15 @@ async function performance(input: unknown, ctx: ToolContext): Promise<ToolResult
    * No comparison at all — no changes, no period-over-period headlines — when
    * it could only mislead: when the period ends today (on the 1st, the month
    * so far is today alone; the dashboard hides "This month" that day for the
-   * same reason), when the stretch before the period was never synced, and
-   * when days of the period are still to load (`incompleteFrom`): a month that
-   * ended on a half-loaded day, or a pipe days behind. Left out, rather than
-   * only warned about, so a quoted change is a flagged figure.
+   * same reason), when nothing or only part of the period is held, or the
+   * stretch before it was never synced (a "+100%" against days with nothing
+   * recorded is an artefact of the sync, not a change), and when days of the
+   * period are still to load (`incompleteFrom`): a month that ended on a
+   * half-loaded day, or a pipe days behind. Left out, rather than only warned
+   * about, so a quoted change is a flagged figure.
    */
-  const dropComparison = l.period.includesToday || l.comparisonUnheld || Boolean(data.incompleteFrom);
+  const dropComparison =
+    l.period.includesToday || l.noData || l.partlyHeld || l.comparisonUnheld || Boolean(data.incompleteFrom);
   const shown = dropComparison ? { ...data, deltas: {} as typeof data.deltas } : data;
   const brief = buildBrief(shown, dropComparison ? [] : buildInsights(data));
   addAskFacts(brief, shown, l.period.days);
@@ -702,16 +754,17 @@ async function platformStatus(ctx: ToolContext, platform: AdPlatform, today: str
   const [sync, coverage, extent, lastSpend, lastAttempt] = await Promise.all([
     platformCurrencyAndSync(ctx.client, platform).catch(() => null),
     getSyncCoverage(ctx.client.id, recent, tz, platform).catch(() => null),
-    getAdDataExtent(ctx.client.id, platform).catch(() => null),
+    // `undefined` when it cannot be read: "nothing held" is then not claimed.
+    getAdDataExtent(ctx.client.id, platform).catch(() => undefined),
     getLastSpendDay(ctx.client.id, platform).catch(() => null),
     getLastSyncAttempt(ctx.client.id, platform).catch(() => null),
   ]);
   return {
     label: PLATFORM_LABEL[platform],
-    syncedAt: sync?.syncedAt ?? null,
+    syncedAt: sync ? sync.syncedAt : undefined,
     reconciledAt: RECONCILED[platform](ctx.client) ?? null,
     through: coverage?.through ?? null,
-    firstKey: extent?.firstKey ?? null,
+    firstKey: extent === undefined ? undefined : (extent?.firstKey ?? null),
     lastSpend,
     currency: sync?.currency ?? ctx.client.metaCurrency ?? "USD",
     lastAttempt,

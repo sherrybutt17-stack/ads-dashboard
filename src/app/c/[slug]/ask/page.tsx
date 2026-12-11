@@ -7,6 +7,8 @@ import { askAllowedForClient } from "@/lib/ai/access";
 import { openaiConfigured } from "@/lib/ai/openai";
 import { readAllowance } from "@/lib/ai/ledger";
 import { listAnswers, toView } from "@/lib/ai/ask/store";
+import { connectedAdPlatforms } from "@/lib/dashboard/platform";
+import { AD_PLATFORMS } from "@/lib/platforms";
 import type { AskAllowanceView, AskAnswerView } from "@/lib/ai/ask/shared";
 import { AppShell } from "@/components/AppShell";
 import { ClientSideNav } from "@/components/ClientSideNav";
@@ -41,8 +43,15 @@ export default async function AskPage({ params }: { params: Promise<{ slug: stri
   // "Now" for the panel's first render, so the server's HTML and the browser's
   // hydration format every "5 min ago" from the same instant.
   const renderedAt = new Date().toISOString();
-  const branding = await getClientBranding(client.id);
+  const [branding, connected] = await Promise.all([
+    getClientBranding(client.id),
+    connectedAdPlatforms(client.id).catch(() => null),
+  ]);
   const name = branding.displayName ?? client.name;
+  // With no ad account there is nothing to ask about, so no questions are
+  // offered. Unknown counts as connected: the API refuses for itself, and the
+  // box must not lock over a lookup that failed.
+  const adAccountConnected = connected ? AD_PLATFORMS.some((p) => connected[p]) : true;
 
   let answers: AskAnswerView[] = [];
   let allowance: AskAllowanceView | null = null;
@@ -85,6 +94,7 @@ export default async function AskPage({ params }: { params: Promise<{ slug: stri
           initialAllowance={allowance}
           configured={openaiConfigured()}
           canAsk={canAsk}
+          adAccountConnected={adAccountConnected}
           unavailable={unavailable}
           renderedAt={renderedAt}
         />

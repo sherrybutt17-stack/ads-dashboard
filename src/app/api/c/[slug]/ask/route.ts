@@ -12,7 +12,7 @@ import { finishUsage, readAllowance, reserveAsk } from "@/lib/ai/ledger";
 import { answerQuestion } from "@/lib/ai/ask/engine";
 import { scrubQuestion } from "@/lib/ai/ask/scrub";
 import { listAnswers, saveAnswer, threadTurns, toView } from "@/lib/ai/ask/store";
-import { MAX_QUESTION_CHARS } from "@/lib/ai/ask/shared";
+import { FAILURE_REASON, MAX_QUESTION_CHARS } from "@/lib/ai/ask/shared";
 
 /**
  * "Ask about [client]" — a question about one client, answered from its
@@ -181,6 +181,8 @@ export async function POST(
 
   const result = await answerQuestion({ client, platforms, question, history, tier, model: models[tier] });
   const counted = tier === "full" && result.status === "answered";
+  // A failure has no answer of its own: its reason, in plain words, goes in the answer's place.
+  const answer = result.status === "failed" ? FAILURE_REASON[result.failure ?? "service"] : result.answer;
 
   try {
     await finishUsage(usageId, {
@@ -210,7 +212,7 @@ export async function POST(
       threadId,
       actor,
       question,
-      answer: result.answer,
+      answer,
       status: result.status,
       tier,
       counted,
@@ -230,7 +232,7 @@ export async function POST(
         threadId,
         createdAt: new Date().toISOString(),
         question,
-        answer: result.answer,
+        answer,
         status: result.status,
         tier,
         counted,

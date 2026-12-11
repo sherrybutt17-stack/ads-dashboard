@@ -1,8 +1,8 @@
 import { describe, it, expect } from "vitest";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { AskPanel } from "./AskPanel";
-import type { AskAllowanceView, AskAnswerView } from "@/lib/ai/ask/shared";
+import { AskPanel, threadAfter } from "./AskPanel";
+import { FAILURE_REASON, STARTER_QUESTIONS, type AskAllowanceView, type AskAnswerView } from "@/lib/ai/ask/shared";
 
 /**
  * The Ask panel as the server renders it — the HTML the browser must then
@@ -131,9 +131,58 @@ describe("the Ask panel", () => {
     expect(html).toContain("&lt;script&gt;");
   });
 
+  it("🔴 offers no starter questions for a client with no ad account, and says where to connect one", () => {
+    const html = render({ initialAnswers: [], adAccountConnected: false });
+    expect(text(html)).toContain("Acme has no ad account connected yet, so there are no figures to ask about.");
+    expect(html).toContain('href="/c/acme/setup"');
+    for (const q of STARTER_QUESTIONS) expect(text(html)).not.toContain(q);
+    expect(html).toMatch(/<textarea[^>]*disabled/);
+  });
+
+  it("offers the starter questions once an ad account is connected", () => {
+    const html = render({ initialAnswers: [] });
+    expect(text(html)).toContain(STARTER_QUESTIONS[0]);
+    expect(text(html)).not.toContain("no ad account");
+    expect(html).not.toMatch(/<textarea[^>]*disabled/);
+  });
+
+  it("🔴 shows why a question didn't go through — never an empty card", () => {
+    const html = render({
+      initialAnswers: [answer({ status: "failed", answer: FAILURE_REASON.key, counted: false, sources: [] })],
+    });
+    expect(text(html)).toContain("turned down the dashboard's AI key");
+    expect(text(html)).toContain("This didn't go through. Not counted.");
+    // Nothing to follow up on.
+    expect(text(html)).not.toContain("Follow up");
+  });
+
   it("doesn't claim there are no questions when the history couldn't be read", () => {
     const t = text(render({ initialAnswers: [], unavailable: "Ask isn't available right now." }));
     expect(t).toContain("Earlier questions couldn't be loaded just now.");
     expect(t).not.toContain("No questions about Acme yet");
+  });
+});
+
+describe("which conversation the box continues", () => {
+  it("🔴 a new question after an answer — an unrelated one never carries the last one's context", () => {
+    expect(threadAfter("answered", null, null, "t1")).toBeNull();
+    // After a follow-up too: the next one is a follow-up only when asked for.
+    expect(threadAfter("answered", "t1", "t1", "t1")).toBeNull();
+    expect(threadAfter("cannot_answer", null, null, "t1")).toBeNull();
+    expect(threadAfter("refused", "t1", "t1", "t1")).toBeNull();
+  });
+
+  it("the reply, when an answer asked for one more detail", () => {
+    expect(threadAfter("clarify", null, null, "t2")).toBe("t2");
+  });
+
+  it("the same conversation after a failure, so trying again keeps its context", () => {
+    expect(threadAfter("failed", "t1", "t1", "t1")).toBe("t1");
+    expect(threadAfter("failed", null, null, "t9")).toBeNull();
+  });
+
+  it("whatever the person switched to while waiting", () => {
+    expect(threadAfter("clarify", null, "t5", "t2")).toBe("t5");
+    expect(threadAfter("answered", "t1", null, "t1")).toBeNull();
   });
 });

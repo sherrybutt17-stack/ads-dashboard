@@ -15,7 +15,8 @@ import { DAILY_ASKS_PER_CLIENT, MAX_ANSWERS_PER_CLIENT } from "./ask/shared";
  * (the rule the agency's lock relies on — PGlite runs one transaction at a
  * time, so the lock itself is Neon's to show); that a request killed mid-call
  * counts toward the day but never the month; and that failed answers use none
- * of the month's answers while still counting toward the day.
+ * of the month's answers while still counting toward the day — unless they
+ * failed before any call was made, which counts toward nothing.
  */
 
 let harness: { db: TestDb; close: () => Promise<void> };
@@ -53,11 +54,14 @@ async function pastAnswer(opts: {
   status?: string;
   tier?: "full" | "quick";
   at?: Date;
+  /** Model calls made: one by default, as every answer that reached the model made. */
+  calls?: number;
 }) {
   await harness.db.execute(sql`
-    INSERT INTO ai_usage (agency_id, client_id, feature, tier, model, status, counted, created_at)
+    INSERT INTO ai_usage (agency_id, client_id, feature, tier, model, status, counted, calls, created_at)
     VALUES (${GG}, ${opts.clientId ?? CLIENT_A}, 'ask', ${opts.tier ?? "full"}, ${ASK_MODELS.full},
-            ${opts.status ?? "answered"}, ${opts.counted ?? true}, ${(opts.at ?? new Date("2026-12-02T10:00:00Z")).toISOString()}::timestamptz)
+            ${opts.status ?? "answered"}, ${opts.counted ?? true}, ${opts.calls ?? 1},
+            ${(opts.at ?? new Date("2026-12-02T10:00:00Z")).toISOString()}::timestamptz)
   `);
 }
 
@@ -148,6 +152,18 @@ describe("reserving a question", () => {
     expect((await reserve({ now: new Date("2026-12-05T00:00:01Z") })).ok).toBe(true);
   });
 
+  it("🔴 doesn't count a failure that never reached the AI toward the day — a broken key must not use it up", async () => {
+    const today = new Date("2026-12-04T09:00:00Z");
+    for (let i = 0; i < DAILY_ASKS_PER_CLIENT + 5; i++) {
+      await pastAnswer({ at: today, counted: false, status: "failed", calls: 0 });
+    }
+    // One that failed after the model had already worked on it still counts.
+    await pastAnswer({ at: today, counted: false, status: "failed", calls: 2 });
+    const allowance = await readAllowance(GG, CLIENT_A, NOW);
+    expect(allowance).toMatchObject({ todayUsed: 1, agencyUsed: 0, clientUsed: 0 });
+    expect((await reserve()).ok).toBe(true);
+  });
+
   it("counts last month's answers toward nothing", async () => {
     for (let i = 0; i < 200; i++) await pastAnswer({ at: new Date("2026-11-30T23:59:00Z") });
     const allowance = await readAllowance(GG, CLIENT_A, NOW);
@@ -215,6 +231,24 @@ describe("finishing a question", () => {
     const allowance = await readAllowance(GG, CLIENT_A, NOW);
     // Not toward the month; still toward the day.
     expect(allowance).toMatchObject({ agencyUsed: 0, clientUsed: 0, todayUsed: 1 });
+  });
+
+  it("gives back the day's place too when the failure made no call at all", async () => {
+    const out = await reserve();
+    if (!out.ok) throw new Error("expected a reservation");
+    // Reserved and in flight: it holds its place in the day.
+    expect((await readAllowance(GG, CLIENT_A, NOW)).todayUsed).toBe(1);
+    await finishUsage(out.reservation.usageId, {
+      status: "failed",
+      counted: false,
+      model: ASK_MODELS.full,
+      servedModel: null,
+      calls: 0,
+      usage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 },
+      durationMs: 120,
+      error: "OpenAI 401: Incorrect API key provided",
+    });
+    expect(await readAllowance(GG, CLIENT_A, NOW)).toMatchObject({ agencyUsed: 0, clientUsed: 0, todayUsed: 0 });
   });
 
   it("stops holding a place for a request that was killed and never finished", async () => {

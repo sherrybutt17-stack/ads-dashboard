@@ -35,6 +35,10 @@ import {
  *
  * A row still `started` after `IN_FLIGHT_MINUTES` was killed: it counts toward
  * the day (the call was made) but never toward the month's answers.
+ *
+ * A row finished `failed` with no call made — the key turned down, the
+ * service down or busy before anything ran — counts toward nothing: it cost
+ * nothing, and a broken key must not use up a client's day.
  */
 
 /** How long a `started` full answer holds its place in the pool. */
@@ -84,7 +88,8 @@ async function readCounts(
           AND (counted OR (status = 'started' AND tier = 'full' AND created_at >= ${inFlightSince}::timestamptz)))
         AS client_answers,
       (SELECT COUNT(*)::int FROM ai_usage
-        WHERE client_id = ${clientId} AND feature = 'ask' AND created_at >= ${day}::timestamptz)
+        WHERE client_id = ${clientId} AND feature = 'ask' AND created_at >= ${day}::timestamptz
+          AND NOT (status = 'failed' AND calls = 0))
         AS client_today,
       (SELECT COUNT(*)::int FROM clients
         WHERE agency_id = ${agencyId} AND status <> 'archived')

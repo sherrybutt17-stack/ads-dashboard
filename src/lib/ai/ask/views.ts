@@ -489,13 +489,14 @@ export function renderAudience(data: DashboardData, split: AudienceSplit): strin
 
 export interface PlatformStatus {
   label: string;
-  /** When the dashboard's figures for it were last refreshed, of any kind. */
-  syncedAt: Date | null;
+  /** When the dashboard's figures for it were last refreshed, of any kind; undefined when that couldn't be read. */
+  syncedAt: Date | null | undefined;
   /** The last full nightly pull. */
   reconciledAt: Date | null;
   /** The latest finished day a full pull has read whole. */
   through: string | null;
-  firstKey: string | null;
+  /** The first day held; null when nothing is held at all, undefined when that couldn't be read. */
+  firstKey: string | null | undefined;
   lastSpend: { dateKey: string; spend: number } | null;
   currency: string;
   lastAttempt: { status: "running" | "success" | "failed"; startedAt: Date } | null;
@@ -545,7 +546,21 @@ export function renderDataStatus(opts: {
 
   for (const p of opts.platforms) {
     lines.push("", `${p.label}:`);
-    lines.push(p.syncedAt ? `- Figures last refreshed: ${when(p.syncedAt)}` : "- Figures last refreshed: never");
+    // Each only when what it rests on was read: a failed lookup claims neither.
+    if (p.firstKey === null && p.syncedAt === null && !p.reconciledAt) {
+      lines.push(
+        "- NEVER SYNCED: the account is connected, but no figures have ever been loaded for it. Say it hasn't synced yet — not that it has no data that far back, and not that it spent nothing.",
+      );
+    } else if (p.firstKey === null && (p.syncedAt || p.reconciledAt)) {
+      lines.push("- No ad figures recorded at all: the account has synced, but no ad activity has ever been loaded for it.");
+    }
+    lines.push(
+      p.syncedAt
+        ? `- Figures last refreshed: ${when(p.syncedAt)}`
+        : p.syncedAt === null
+          ? "- Figures last refreshed: never"
+          : "- Figures last refreshed: unknown (it couldn't be read just now)",
+    );
     if (p.reconciledAt) lines.push(`- Last full nightly sync: ${when(p.reconciledAt)}`);
     if (!p.through && p.firstKey) {
       lines.push("- Complete through: unknown — BEHIND: no full sync has read a finished day in the last 120 days. Say the data is out of date.");
