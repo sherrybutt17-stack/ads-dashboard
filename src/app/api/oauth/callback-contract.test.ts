@@ -129,3 +129,36 @@ describe("the GoHighLevel callback", () => {
     expect(GHL).toContain("exchangeCode(code, clientId || null)");
   });
 });
+
+describe("🔴 Renew all Facebook sign-ins: button → authorize → callback → setup page", () => {
+  /*
+   * Four files with nothing linking them but strings. A rename on any side
+   * leaves a button that signs the operator in to Facebook and renews nothing,
+   * or renews and never says so.
+   */
+  const AUTHORIZE = read("api/oauth/meta/authorize/route.ts");
+  const CALLBACK = read("api/oauth/meta/callback/route.ts");
+
+  it("the button asks for the renew flow, and the authorize route signs it", () => {
+    expect(WIZARD).toContain("/api/oauth/meta/authorize?clientId=${encodeURIComponent(clientId)}&flow=renew");
+    expect(AUTHORIZE).toContain('req.nextUrl.searchParams.get("flow") === "renew"');
+    expect(AUTHORIZE).toContain("signMetaState(clientId, flow,");
+  });
+
+  it("the callback verifies the flow from the signed state and renews on it", () => {
+    expect(CALLBACK).toContain("verifyMetaState(state, cookie, process.env.META_APP_SECRET)");
+    expect(CALLBACK).toContain('if (flow === "renew") return await finishRenewal(req, clientId, token);');
+    expect(CALLBACK).toContain("renewAgencyMetaSignins(");
+  });
+
+  it("returns to the setup page's Facebook section with counts the page reads", () => {
+    const renewal = CALLBACK.slice(CALLBACK.indexOf("async function finishRenewal"));
+    expect(renewal).toMatch(/back\.pathname = `\/c\/\$\{client\.slug\}\/setup`/);
+    expect(renewal).toContain("back.hash = SETUP_SECTION.meta;");
+    for (const param of ["metaRenewed", "metaRenewTotal"]) {
+      expect(renewal).toContain(`back.searchParams.set("${param}"`);
+      expect(SETUP_PAGE).toContain(`sp.${param}`);
+      expect(SETUP_PAGE).toContain(`${param}?: string`);
+    }
+  });
+});

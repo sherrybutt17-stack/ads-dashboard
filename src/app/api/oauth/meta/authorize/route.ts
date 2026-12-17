@@ -1,9 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
-import { randomBytes, createHmac } from "node:crypto";
 import { getSessionUser, isAgencyOperator, isSuperadmin } from "@/lib/auth";
 import { getClientByIdForSession } from "@/lib/clients";
 import { platformCan } from "@/lib/platform-roles";
 import { buildMetaAuthorizeUrl, isMetaConnectConfigured } from "@/lib/meta/oauth";
+import { signMetaState } from "@/lib/meta/oauth-state";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -13,16 +13,20 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const META_STATE_COOKIE = "meta_oauth_state";
 
 /**
- * Start the "Continue with Facebook" flow.
+ * Start the "Continue with Facebook" flow — or, with `flow=renew`, "Renew all
+ * Facebook sign-ins", which replaces the expiring sign-in on every ad account
+ * of the client's agency that the Facebook login can reach (`lib/meta/renew.ts`).
  *
- * `state` carries the client id this connection will bind to, HMAC-signed so a
- * tampered value cannot attach someone's ad accounts to another tenant, plus a
- * nonce echoed in a short-lived cookie — the CSRF defence. Identical in shape to
- * the Google authorize route, deliberately: two OAuth flows that verify state
- * differently is how one of them ends up verifying it wrongly.
+ * `state` carries the client id this connection will bind to and the flow,
+ * HMAC-signed so a tampered value cannot attach someone's ad accounts to
+ * another tenant or turn a connect into a renewal, plus a nonce echoed in a
+ * short-lived cookie — the CSRF defence. See `lib/meta/oauth-state.ts`.
  *
  * Staff-only. `clientId` is caller-supplied, so a client-role user could
  * otherwise start a flow that rebinds another tenant's accounts on callback.
+ * A renewal is bound the same way: the client must be one this login may see,
+ * and every client of that agency is too — an agency login sees its whole
+ * agency, and a platform member limited to some agencies only those agencies.
  */
 export async function GET(req: NextRequest) {
   const session = await getSessionUser();
@@ -62,13 +66,8 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "Client not found" }, { status: 404 });
   }
 
-  const nonce = randomBytes(16).toString("hex");
-  const payload = `${clientId}.${nonce}`;
-  const sig = createHmac("sha256", process.env.META_APP_SECRET!)
-    .update(payload)
-    .digest("hex")
-    .slice(0, 32);
-  const state = `${payload}.${sig}`;
+  const flow = req.nextUrl.searchParams.get("flow") === "renew" ? "renew" : "connect";
+  const state = signMetaState(clientId, flow, process.env.META_APP_SECRET!);
 
   const res = NextResponse.redirect(buildMetaAuthorizeUrl(state));
   res.cookies.set(META_STATE_COOKIE, state, {

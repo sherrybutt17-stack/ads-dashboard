@@ -314,7 +314,13 @@ function causeOf(facts: FailureFacts, source: FailureSource): FailureCause {
  * ticket is whether the sentence told them where to click.
  */
 const RECONNECT: Record<FailureSource, string> = {
-  meta: "Reconnect with Continue with Facebook on this page.",
+  /*
+   * "Renew all" first: it renews every expiring sign-in in the agency that one
+   * Facebook login can see (`lib/meta/renew.ts`). "Continue with Facebook" stays
+   * for the case it can't fix: a pasted token, which never expires but can be
+   * revoked, and which a renewal deliberately leaves alone.
+   */
+  meta: "Press Renew all Facebook sign-ins on this page, or reconnect with Continue with Facebook.",
   google: "Reconnect with Continue with Google on this page.",
   tiktok: "Reconnect with Continue with TikTok on this page.",
   ghl: "Re-install the marketplace app on this sub-account, or replace the Private Integration Token.",

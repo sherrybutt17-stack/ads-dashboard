@@ -253,6 +253,13 @@ interface Props {
   metaConnectConfigured: boolean;
   /** Set when the browser has just come back from Facebook's consent screen. */
   metaStash: string | null;
+  /**
+   * Every Facebook sign-in in the client's AGENCY that will end — what one
+   * "Renew all Facebook sign-ins" acts on. Soonest first.
+   */
+  metaSignins: MetaSigninRow[];
+  /** Set when "Renew all" has just come back: how many are now fresh, of how many. */
+  metaRenewal: { renewed: number; total: number } | null;
   googleAccounts: GoogleAccountRow[];
   /** True when the agency Google Ads env vars are all set. */
   googleConfigured: boolean;
@@ -285,6 +292,16 @@ export interface MetaAccountRow {
   timezone: string | null;
   isPrimary: boolean;
   status: "active" | "paused" | "removed";
+}
+
+/** One ad account in the agency whose saved Facebook sign-in will end. */
+export interface MetaSigninRow {
+  id: string;
+  adAccountId: string;
+  accountName: string | null;
+  clientName: string;
+  /** ISO time the sign-in ends. */
+  endsAt: string;
 }
 
 export interface GoogleAccountRow {
@@ -323,6 +340,8 @@ export function SetupWizard({
   metaAccounts,
   metaConnectConfigured,
   metaStash,
+  metaSignins,
+  metaRenewal,
   googleAccounts,
   googleConfigured,
   googleStash,
@@ -351,6 +370,20 @@ export function SetupWizard({
   useEffect(() => {
     const id = window.location.hash.slice(1);
     if (id) document.getElementById(id)?.scrollIntoView({ block: "start" });
+  }, []);
+
+  /*
+   * A renewal's outcome is shown once. Its counts come off the address, so take
+   * them out of it: a reload, or a link copied from the bar, must not announce
+   * a renewal that happened earlier. The notice itself stays until the page is
+   * left, because it lives in this render, not in the address.
+   */
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    if (!url.searchParams.has("metaRenewed") && !url.searchParams.has("metaRenewTotal")) return;
+    url.searchParams.delete("metaRenewed");
+    url.searchParams.delete("metaRenewTotal");
+    window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
   }, []);
 
   /*
@@ -404,6 +437,8 @@ export function SetupWizard({
         accounts={metaAccounts}
         connectConfigured={metaConnectConfigured}
         stash={metaStash}
+        signins={metaSignins}
+        renewal={metaRenewal}
         onDone={() => router.refresh()}
         onConnected={() => clearStash("metaStash")}
       />
@@ -1797,6 +1832,8 @@ function MetaAccountsStep({
   onConnected,
   connectConfigured,
   stash,
+  signins,
+  renewal,
 }: {
   clientId: string;
   /** Lists the attached accounts, with no connect, add or remove controls. */
@@ -1809,6 +1846,10 @@ function MetaAccountsStep({
   connectConfigured: boolean;
   /** Present when we have just returned from Facebook — opens the picker. */
   stash: string | null;
+  /** The agency's expiring Facebook sign-ins, soonest first. */
+  signins: MetaSigninRow[];
+  /** Present when "Renew all" has just come back. */
+  renewal: { renewed: number; total: number } | null;
 }) {
   const [attachedSummary, setAttachedSummary] = useState<AttachSummary | null>(
     null,
@@ -1946,6 +1987,15 @@ function MetaAccountsStep({
         </p>
       )}
 
+      {(signins.length > 0 || renewal) && (
+        <MetaSigninsPanel
+          clientId={clientId}
+          signins={signins}
+          renewal={renewal}
+          canRenew={connectConfigured && !readOnly}
+        />
+      )}
+
       {/*
         The self-serve path, first, because it is the one that should be taken.
         The ad-account-ID form below stays as the fallback: it is the only route
@@ -2059,6 +2109,181 @@ function MetaAccountsStep({
 }
 
 /* ------------------------------------------------------------------ */
+
+/**
+ * Every Facebook sign-in in the agency that will end, grouped by the day it
+ * ends, beside the one button that renews them all.
+ *
+ * Agency-wide on a client's page on purpose. A Facebook sign-in can't be
+ * renewed from the server — re-exchanging one hands back the same end date —
+ * only by a person signing in again. So the most the product can do is make
+ * that ONE sign-in rather than one per client: "Renew all" replaces the sign-in
+ * on every ad account the Facebook login can see, across all of the agency's
+ * clients (`lib/meta/renew.ts`), and the list it acts on is shown here.
+ *
+ * What it doesn't renew stays listed with its old date, which is how the
+ * operator finds out someone else has to sign in too.
+ */
+/** Matches TOKEN_EXPIRY_WARN_DAYS in lib/meta/oauth.ts, the health check's window. */
+const SIGNIN_WARN_MS = 14 * 86_400_000;
+/** A group this small lists its accounts inline; a bigger one folds them away. */
+const SIGNIN_NAMES_INLINE = 6;
+
+/** "Feb 7, 2027", the same on the server and in every browser. */
+function signinDay(iso: string): string {
+  return new Date(iso).toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    timeZone: "UTC",
+  });
+}
+
+function MetaSigninsPanel({
+  clientId,
+  signins,
+  renewal,
+  canRenew,
+}: {
+  clientId: string;
+  signins: MetaSigninRow[];
+  renewal: { renewed: number; total: number } | null;
+  /** False for a read-only role, or when Facebook sign-in isn't configured. */
+  canRenew: boolean;
+}) {
+  const [now] = useState(() => Date.now());
+
+  // Already soonest first, so a group is a run of the same day.
+  const groups: Array<{ day: string; endsAt: number; items: MetaSigninRow[] }> = [];
+  for (const s of signins) {
+    const day = signinDay(s.endsAt);
+    const last = groups[groups.length - 1];
+    if (last && last.day === day) last.items.push(s);
+    else groups.push({ day, endsAt: new Date(s.endsAt).getTime(), items: [s] });
+  }
+
+  const name = (s: MetaSigninRow) =>
+    s.accountName && s.accountName !== s.clientName ? `${s.clientName} (${s.accountName})` : s.clientName;
+
+  return (
+    <div
+      className="mb-4 rounded-[var(--radius-sm)] border p-3"
+      style={{ borderColor: "var(--border)" }}
+    >
+      {renewal && <RenewalNotice renewal={renewal} />}
+      <div className="text-[13px] font-medium" style={{ color: "var(--text-primary)" }}>
+        Facebook sign-ins in your agency
+      </div>
+      <p className="mt-0.5 text-[11.5px]" style={{ color: "var(--text-muted)" }}>
+        A Facebook sign-in lasts about 60 days, then its ad accounts stop updating. One
+        sign-in renews every ad account below that your Facebook login can see, for all
+        your clients at once.
+      </p>
+
+      {groups.length > 0 ? (
+        <ul className="mt-2.5 flex flex-col gap-2">
+          {groups.map((g) => {
+            const ended = g.endsAt <= now;
+            const soon = !ended && g.endsAt - now <= SIGNIN_WARN_MS;
+            const n = g.items.length;
+            return (
+              <li key={g.day} className="text-[12.5px]">
+                <span
+                  className="font-medium"
+                  style={{
+                    color: ended
+                      ? "var(--status-critical)"
+                      : soon
+                        ? "var(--status-warning)"
+                        : "var(--text-secondary)",
+                  }}
+                >
+                  {ended ? "Ended" : "Ends"} {g.day}
+                </span>
+                <span style={{ color: "var(--text-muted)" }}>
+                  {" "}
+                  · {n} ad account{n === 1 ? "" : "s"}
+                </span>
+                {n <= SIGNIN_NAMES_INLINE ? (
+                  <div className="text-[11.5px]" style={{ color: "var(--text-muted)" }}>
+                    {g.items.map(name).join(", ")}
+                  </div>
+                ) : (
+                  <details className="text-[11.5px]" style={{ color: "var(--text-muted)" }}>
+                    <summary className="cursor-pointer select-none">Show which</summary>
+                    <div className="mt-1">{g.items.map(name).join(", ")}</div>
+                  </details>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      ) : (
+        <p className="mt-2 text-[12px]" style={{ color: "var(--text-muted)" }}>
+          None of your agency&rsquo;s Facebook sign-ins end.
+        </p>
+      )}
+
+      {canRenew && groups.length > 0 && (
+        <div className="mt-3">
+          {/* Facebook's blue and hover, as on "Continue with Facebook": see the contrast note there. */}
+          <a
+            href={`/api/oauth/meta/authorize?clientId=${encodeURIComponent(clientId)}&flow=renew`}
+            className="inline-flex items-center gap-2 rounded-[var(--radius-sm)] bg-[#166FE5] px-3.5 py-2.5 text-[13.5px] font-semibold text-white transition-colors hover:bg-[#0C63D4]"
+          >
+            <svg viewBox="0 0 24 24" className="h-4 w-4" fill="currentColor" aria-hidden="true">
+              <path d="M24 12.07C24 5.4 18.63 0 12 0S0 5.4 0 12.07C0 18.1 4.39 23.1 10.13 24v-8.44H7.08v-3.49h3.05V9.41c0-3.02 1.79-4.69 4.53-4.69 1.31 0 2.68.24 2.68.24v2.97h-1.51c-1.49 0-1.96.93-1.96 1.89v2.25h3.33l-.53 3.49h-2.8V24C19.61 23.1 24 18.1 24 12.07z" />
+            </svg>
+            Renew all Facebook sign-ins
+          </a>
+          <p className="mt-1.5 text-[11.5px]" style={{ color: "var(--text-muted)" }}>
+            Sign in with the Facebook account that connected these. Nothing is added or
+            removed; each ad account just gets a fresh 60 days.
+          </p>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** What "Renew all" just did, once, at the top of the panel. */
+function RenewalNotice({ renewal }: { renewal: { renewed: number; total: number } }) {
+  const ref = useRef<HTMLDivElement>(null);
+  // The page comes back at this section; put the outcome in view and in focus.
+  useEffect(() => {
+    ref.current?.scrollIntoView({ block: "nearest" });
+    ref.current?.focus({ preventScroll: true });
+  }, []);
+  const { renewed, total } = renewal;
+  const left = total - renewed;
+  return (
+    <div ref={ref} role="status" tabIndex={-1} className="mb-3 outline-none">
+      {total === 0 ? (
+        <Result ok>Nothing needed renewing: none of your agency&rsquo;s Facebook sign-ins end.</Result>
+      ) : renewed === 0 ? (
+        <Result ok={false}>
+          Nothing was renewed: the Facebook login you used can&rsquo;t see any of these ad
+          accounts. Sign in with the Facebook account that connected them.
+        </Result>
+      ) : (
+        <Result ok>
+          {left === 0
+            ? total === 1
+              ? "Renewed the Facebook sign-in in your agency."
+              : `Renewed all ${total} Facebook sign-ins in your agency.`
+            : `Renewed ${renewed} of ${total} Facebook sign-ins.`}
+        </Result>
+      )}
+      {renewed > 0 && left > 0 && (
+        <p className="mt-1.5 text-[12px]" style={{ color: "var(--status-warning)" }}>
+          {left === 1
+            ? "⚠ The other one can’t be seen by the Facebook login you used, so it keeps its old end date below. Whoever connected it needs to press Renew all too."
+            : `⚠ The other ${left} can’t be seen by the Facebook login you used, so they keep their old end date below. Whoever connected them needs to press Renew all too.`}
+        </p>
+      )}
+    </div>
+  );
+}
 
 /**
  * Google Ads accounts — the direct sibling of the Meta step.

@@ -63,6 +63,8 @@ describe("classifying upstream failures", () => {
     });
     const f = describeFailure(err, "meta");
     expect(f.cause).toBe("credential_invalid");
+    // The one button that fixes every expired sign-in at once, then the per-client fallback.
+    expect(f.hint).toMatch(/Renew all Facebook sign-ins/);
     expect(f.hint).toMatch(/Continue with Facebook/);
   });
 

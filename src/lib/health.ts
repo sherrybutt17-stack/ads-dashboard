@@ -687,7 +687,7 @@ async function checkMetaToken(client: Client): Promise<HealthCheck> {
             : `Facebook sign-in for ${names} expires ${
                 when ? when.toISOString().slice(0, 10) : "soon"
               }`,
-        hint: "Reconnect with Continue with Facebook on this page — spend stops updating when it lapses.",
+        hint: "Press Renew all Facebook sign-ins on this page: one sign-in renews every ad account your Facebook login can see. Spend stops updating when it lapses.",
       };
     }
 

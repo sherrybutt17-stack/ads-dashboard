@@ -1,11 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createHmac, timingSafeEqual } from "node:crypto";
 import { getSessionUser, isAgencyOperator } from "@/lib/auth";
 import { getClientUnscoped } from "@/lib/clients";
 import { record, requestContext } from "@/lib/audit";
 import { safeFailureMessage } from "@/lib/api-failure";
-import { exchangeMetaCode } from "@/lib/meta/oauth";
+import { exchangeMetaCode, type MetaTokenExchange } from "@/lib/meta/oauth";
 import { stashMetaConnection } from "@/lib/meta/connect";
+import { verifyMetaState } from "@/lib/meta/oauth-state";
+import { renewAgencyMetaSignins, type RenewResult } from "@/lib/meta/renew";
 import { META_STATE_COOKIE } from "../authorize/route";
 import { SETUP_SECTION } from "@/lib/setup-sections";
 
@@ -55,23 +56,26 @@ export async function GET(req: NextRequest) {
     });
   }
 
-  const clientId = verifyState(state, cookie);
-  if (!clientId) {
+  const verified = verifyMetaState(state, cookie, process.env.META_APP_SECRET);
+  if (!verified) {
     return redirectToResult(req, {
       ok: false,
       message:
         "That sign-in could not be verified. Start the connection again from the client's setup page.",
     });
   }
+  const { clientId, flow } = verified;
 
   let stashId: string;
   let expiresAt: Date | null;
   try {
     const token = await exchangeMetaCode(code);
+    // A renewal ends here: it attaches nothing, so there is no picker to open.
+    if (flow === "renew") return await finishRenewal(req, clientId, token);
     expiresAt = token.expiresAt;
     stashId = await stashMetaConnection(clientId, token.accessToken, token.expiresAt);
   } catch (err) {
-    console.error("[meta-oauth] exchange failed:", err);
+    console.error(`[meta-oauth] ${flow === "renew" ? "renewal" : "exchange"} failed:`, err);
     /*
      * Redacted with no superadmin exemption, unlike the JSON routes: this
      * message travels as a URL query parameter, and a URL gets pasted into a
@@ -132,25 +136,67 @@ export async function GET(req: NextRequest) {
   return res;
 }
 
-/** Validate the signed state and its cookie echo, returning the bound client id. */
-function verifyState(state: string, cookie: string): string | null {
-  if (!cookie || cookie.length !== state.length) return null;
-  if (!timingSafeEqual(Buffer.from(state), Buffer.from(cookie))) return null;
+/**
+ * "Renew all Facebook sign-ins": the new sign-in replaces the expiring one on
+ * every ad account of the client's agency that it can reach.
+ *
+ * Nothing is stashed and nothing is picked, unlike a connect: no account is
+ * attached, removed or moved, so there is no judgement for a person to make.
+ * Which accounts are touched — and which deliberately are not — is decided in
+ * `lib/meta/renew.ts`.
+ *
+ * Errors are left to the caller's catch, which redacts them for the URL.
+ */
+async function finishRenewal(
+  req: NextRequest,
+  clientId: string,
+  token: MetaTokenExchange,
+): Promise<NextResponse> {
+  // Unscoped for the same reason as the connect path below: the signed state
+  // is the authorization, minted by the authorize route after a session check.
+  const client = await getClientUnscoped(clientId, "oauth_state");
+  if (!client) {
+    return redirectToResult(req, {
+      ok: false,
+      message: "That client no longer exists.",
+    });
+  }
 
-  const parts = state.split(".");
-  if (parts.length !== 3) return null;
-  const [clientId, nonce, sig] = parts;
+  const result: RenewResult = await renewAgencyMetaSignins(
+    client.agencyId,
+    token.accessToken,
+    token.expiresAt,
+  );
 
-  const secret = process.env.META_APP_SECRET;
-  if (!secret) return null;
-  const expected = createHmac("sha256", secret)
-    .update(`${clientId}.${nonce}`)
-    .digest("hex")
-    .slice(0, 32);
+  await record({
+    action: "meta.signins_renewed",
+    targetType: "agency",
+    targetId: client.agencyId,
+    clientId: client.id,
+    ...requestContext(req),
+    // Never the token. Its new end date, and which accounts it could not reach.
+    metadata: {
+      total: result.total,
+      renewed: result.renewed,
+      alreadyLonger: result.alreadyLonger,
+      unreachable: result.unreachable.map((u) => u.adAccountId),
+      tokenExpiresAt: token.expiresAt?.toISOString() ?? null,
+    },
+  });
 
-  if (sig.length !== expected.length) return null;
-  if (!timingSafeEqual(Buffer.from(sig), Buffer.from(expected))) return null;
-  return clientId || null;
+  // Back to the page the renewal started from, which lists every sign-in.
+  const back = req.nextUrl.clone();
+  back.pathname = `/c/${client.slug}/setup`;
+  back.search = "";
+  // Counts only: the names of what wasn't renewed are read back from the
+  // database by the page, never carried in a URL.
+  back.searchParams.set("metaRenewed", String(result.renewed + result.alreadyLonger));
+  back.searchParams.set("metaRenewTotal", String(result.total));
+  back.hash = SETUP_SECTION.meta;
+
+  const res = NextResponse.redirect(back);
+  res.cookies.delete(META_STATE_COOKIE);
+  return res;
 }
 
 /**

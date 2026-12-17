@@ -9,6 +9,7 @@ import { getSessionUser, isAgencyOperator, isSuperadmin } from "@/lib/auth";
 import { platformCan } from "@/lib/platform-roles";
 import { getInstallationForClient, isOauthConfigured } from "@/lib/ghl/oauth";
 import { listAdAccounts } from "@/lib/meta/accounts";
+import { listExpiringMetaSignins } from "@/lib/meta/renew";
 import { listGoogleAccounts } from "@/lib/google/accounts";
 import { isGoogleConfigured } from "@/lib/google/oauth";
 import { HealthChecklist } from "@/components/HealthChecklist";
@@ -43,6 +44,9 @@ export default async function SetupPage({
     metaStash?: string;
     googleStash?: string;
     tiktokStash?: string;
+    /** Set when "Renew all Facebook sign-ins" has just come back: how many are now fresh, of how many. */
+    metaRenewed?: string;
+    metaRenewTotal?: string;
   }>;
 }) {
   const { slug } = await params;
@@ -58,6 +62,18 @@ export default async function SetupPage({
   const stash = validStash(sp.metaStash);
   const googleStash = validStash(sp.googleStash);
   const tiktokStash = validStash(sp.tiktokStash);
+  /*
+   * The outcome of "Renew all Facebook sign-ins": two counts and nothing else.
+   * Which accounts were left on their old sign-in is read from the database
+   * below, so no account name ever travels in a URL.
+   */
+  const count = (v: unknown) => (typeof v === "string" && /^\d{1,5}$/.test(v) ? Number(v) : null);
+  const renewedCount = count(sp.metaRenewed);
+  const renewTotal = count(sp.metaRenewTotal);
+  const metaRenewal =
+    renewedCount !== null && renewTotal !== null && renewedCount <= renewTotal
+      ? { renewed: renewedCount, total: renewTotal }
+      : null;
   /*
    * Setup belongs to whoever runs the account — an agency owner for their own
    * clients, and us for anyone's. It is closed to the client-role viewer, who
@@ -106,6 +122,7 @@ export default async function SetupPage({
     alertDestination,
     tagsAllowed,
     share,
+    expiringSignins,
   ] = await Promise.all([
     // Raw upstream errors are superadmin-only — an agency owner legitimately
     // reads this page and still must not read our infrastructure back off it.
@@ -127,6 +144,14 @@ export default async function SetupPage({
     tagMappingAllowed(client),
     // "Share this sub-account": this client's place in a shared GoHighLevel sub-account.
     loadSharePanel(client, session),
+    /*
+     * Every Facebook sign-in in this client's AGENCY that will end, not just
+     * this client's: one "Renew all" sign-in renews them all, so the list it
+     * acts on is shown where the button is. Whoever may open this page may see
+     * every client of the agency — an agency login sees its whole agency, and
+     * a platform member only reaches agencies in its scope.
+     */
+    listExpiringMetaSignins(client.agencyId),
   ]);
 
   return (
@@ -216,6 +241,14 @@ export default async function SetupPage({
           }))}
           metaConnectConfigured={isMetaConnectConfigured()}
           metaStash={readOnly ? null : stash}
+          metaSignins={expiringSignins.map((s) => ({
+            id: s.id,
+            adAccountId: s.adAccountId,
+            accountName: s.accountName,
+            clientName: s.clientName,
+            endsAt: s.tokenExpiresAt.toISOString(),
+          }))}
+          metaRenewal={readOnly ? null : metaRenewal}
           googleConfigured={isGoogleConfigured()}
           googleStash={readOnly ? null : googleStash}
           googleAccounts={googleAccounts.map((a) => ({

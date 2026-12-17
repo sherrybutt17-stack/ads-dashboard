@@ -489,7 +489,10 @@ describe("🔴 home agency and connection flows: each handler checks for itself"
     for (const full of authorize) {
       const rel = apiPath(full);
       const code = stripComments(readFileSync(full, "utf8"));
-      const signs = code.indexOf("createHmac(");
+      // The signing call: an inline HMAC, or the Facebook flow's signer
+      // (`lib/meta/oauth-state.ts`), whichever comes first.
+      const at = ["createHmac(", "signMetaState("].map((s) => code.indexOf(s)).filter((i) => i > -1);
+      const signs = at.length > 0 ? Math.min(...at) : -1;
       const role = code.indexOf('platformCan(session, "clients.edit")');
       const scope = code.indexOf("getClientByIdForSession(session, clientId)");
       expect(signs, `${rel} signs a state`).toBeGreaterThan(-1);
